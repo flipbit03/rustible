@@ -71,7 +71,10 @@ const LARGE_LINE: &str = "rustible streams this line";
 /// and the tarballs themselves: plain, which is over 48 MiB, and through
 /// `zstd`, which is not, but whose member is.
 const TREE: &str = "/var/tmp/rustible-tree";
-const TARBALLS: [&str; 2] = ["/var/tmp/rustible-large.tar", "/var/tmp/rustible-large.tar.zst"];
+const TARBALLS: [&str; 2] = [
+    "/var/tmp/rustible-large.tar",
+    "/var/tmp/rustible-large.tar.zst",
+];
 
 /// Where the fetched copy lands, in the workspace's ignored `out/`, as
 /// `<this>/<host>/large-copy`; `vm-test.sh` checks it and removes it.
@@ -99,59 +102,133 @@ struct Vars {
 #[rustible::playbook(hosts = "vagrant", vars = Vars, escalate = true)]
 fn main(ctx: &mut Ctx, vars: Vars) -> Result<()> {
     let f = ctx.facts();
-    ensure!(f.has_pm(&Pm::Apt), "this playbook needs apt; {} has {:?}", f.hostname, f.package_managers);
-    ensure!(f.is_root, "this playbook needs root, which means escalation worked");
-    ctx.log(format!("{} is {:?} {} on {:?}, {} cpus", f.hostname, f.distro, f.distro_version, f.arch, f.cpus));
+    ensure!(
+        f.has_pm(&Pm::Apt),
+        "this playbook needs apt; {} has {:?}",
+        f.hostname,
+        f.package_managers
+    );
+    ensure!(
+        f.is_root,
+        "this playbook needs root, which means escalation worked"
+    );
+    ctx.log(format!(
+        "{} is {:?} {} on {:?}, {} cpus",
+        f.hostname, f.distro, f.distro_version, f.arch, f.cpus
+    ));
 
     // apt, over the real transport rather than inside a container.
-    let pkg = ctx.step(format!("{} present", vars.package), apt::Present::new([vars.package.as_str()]).update_cache(Duration::from_secs(3600)))?;
+    let pkg = ctx.step(
+        format!("{} present", vars.package),
+        apt::Present::new([vars.package.as_str()]).update_cache(Duration::from_secs(3600)),
+    )?;
     ctx.log(format!("{} packages installed", pkg.installed.len()));
 
     // A file written as root: the escalation is real sudo, not a container's
     // uid 0.
-    ctx.step("marker file", file::Copy::from_str(MARKER).to("/etc/rustible-vagrant").mode(0o644).owner(0, 0))?;
+    ctx.step(
+        "marker file",
+        file::Copy::from_str(MARKER)
+            .to("/etc/rustible-vagrant")
+            .mode(0o644)
+            .owner(0, 0),
+    )?;
 
     // A live /proc/sys write, which a container cannot do to the host kernel.
-    ctx.step("swappiness", sysctl::Present::new("vm.swappiness", vars.swappiness.to_string()))?;
+    ctx.step(
+        "swappiness",
+        sysctl::Present::new("vm.swappiness", vars.swappiness.to_string()),
+    )?;
 
     // A template rendered on the guest: a `.j2` file that includes a second
     // one per site, filled from a `Vec` of structs.
     let hostname = ctx.facts().hostname.clone();
     let vhosts = vec![
-        Vhost { host: format!("app.{hostname}.example"), upstream: "127.0.0.1:8080".into(), websocket: true },
-        Vhost { host: format!("api.{hostname}.example"), upstream: "127.0.0.1:9000".into(), websocket: false },
+        Vhost {
+            host: format!("app.{hostname}.example"),
+            upstream: "127.0.0.1:8080".into(),
+            websocket: true,
+        },
+        Vhost {
+            host: format!("api.{hostname}.example"),
+            upstream: "127.0.0.1:9000".into(),
+            websocket: false,
+        },
     ];
-    let caddyfile = template!(include_str!("../files/Caddyfile.j2"), hostname = &hostname, email = "admin@example.com", vhosts = &vhosts)?;
-    ctx.step("Caddyfile from a template", file::Copy::from_str(&caddyfile).to("/etc/rustible-Caddyfile").mode(0o644))?;
+    let caddyfile = template!(
+        include_str!("../files/Caddyfile.j2"),
+        hostname = &hostname,
+        email = "admin@example.com",
+        vhosts = &vhosts
+    )?;
+    ctx.step(
+        "Caddyfile from a template",
+        file::Copy::from_str(&caddyfile)
+            .to("/etc/rustible-Caddyfile")
+            .mode(0o644),
+    )?;
 
     // A full init system, queried through systemctl.
-    ctx.step("time sync enabled", systemd::Enabled::new("systemd-timesyncd").now(true))?;
+    ctx.step(
+        "time sync enabled",
+        systemd::Enabled::new("systemd-timesyncd").now(true),
+    )?;
 
     // The account a playbook's `ssh_user` logs in as, reachable with the
     // same key as the box's own login.
     let keys = ctx.sys().read_to_string(BOX_KEYS)?;
-    let keys: Vec<&str> = keys.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
-    ensure!(!keys.is_empty(), "{BOX_KEYS} has no keys to give {LOGIN_ACCOUNT}");
-    let account = ctx.step(format!("{LOGIN_ACCOUNT} account"), user::Present::new(LOGIN_ACCOUNT).create_home(true))?;
-    ctx.step(format!("{LOGIN_ACCOUNT} keys"), authorized_keys::Present::for_user(&account).keys(keys))?;
+    let keys: Vec<&str> = keys
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
+    ensure!(
+        !keys.is_empty(),
+        "{BOX_KEYS} has no keys to give {LOGIN_ACCOUNT}"
+    );
+    let account = ctx.step(
+        format!("{LOGIN_ACCOUNT} account"),
+        user::Present::new(LOGIN_ACCOUNT).create_home(true),
+    )?;
+    ctx.step(
+        format!("{LOGIN_ACCOUNT} keys"),
+        authorized_keys::Present::for_user(&account).keys(keys),
+    )?;
 
     // `as_user` to an account that cannot read the login's home. Debian
     // makes homes 0755, which would hide that; Ubuntu makes them 0750, as
     // this one is made. The marker is 0600 and written by the helper, so its
     // owner is the proof of who wrote it.
-    ctx.step("login home private", file::Attrs::at("/home/vagrant").mode(0o750))?;
-    ctx.as_user(LOGIN_ACCOUNT).step(format!("marker as {LOGIN_ACCOUNT}"), file::Copy::from_str(AS_USER_MARKER).to(format!("/home/{LOGIN_ACCOUNT}/as-user-marker")).mode(0o600))?;
+    ctx.step(
+        "login home private",
+        file::Attrs::at("/home/vagrant").mode(0o750),
+    )?;
+    ctx.as_user(LOGIN_ACCOUNT).step(
+        format!("marker as {LOGIN_ACCOUNT}"),
+        file::Copy::from_str(AS_USER_MARKER)
+            .to(format!("/home/{LOGIN_ACCOUNT}/as-user-marker"))
+            .mode(0o600),
+    )?;
 
     // 50 MiB through the helper, both ways: the copy reads and writes it in
     // chunks, its second `check` reads both sides to compare them, and the
     // fetch reads it again. Staged under a temporary name, so a generation
     // cut short is not mistaken for a finished one by `creates`.
-    ctx.step("50 MiB file", shell::Command::sh(format!("yes '{LARGE_LINE}' | head -c {LARGE_BYTES} > {LARGE}.part && mv {LARGE}.part {LARGE}")).creates(LARGE))?;
+    ctx.step(
+        "50 MiB file",
+        shell::Command::sh(format!(
+            "yes '{LARGE_LINE}' | head -c {LARGE_BYTES} > {LARGE}.part && mv {LARGE}.part {LARGE}"
+        ))
+        .creates(LARGE),
+    )?;
     // A dry run on a guest that never had it has no source to compare.
     if !(ctx.check_mode() && !ctx.sys().exists(LARGE)?) {
         let copy = format!("/home/{LOGIN_ACCOUNT}/large-copy");
         let mut login = ctx.as_user(LOGIN_ACCOUNT);
-        login.step(format!("50 MiB copy as {LOGIN_ACCOUNT}"), file::Copy::from_local_path(LARGE).to(&copy))?;
+        login.step(
+            format!("50 MiB copy as {LOGIN_ACCOUNT}"),
+            file::Copy::from_local_path(LARGE).to(&copy),
+        )?;
         login.fetch(&copy, FETCHED)?;
     }
 
@@ -162,7 +239,11 @@ fn main(ctx: &mut Ctx, vars: Vars) -> Result<()> {
     // second run `ok`.
     ctx.step("zstd present", apt::Present::new(["zstd"]))?;
     for tarball in TARBALLS {
-        let zstd = if tarball.ends_with(".zst") { "--zstd " } else { "" };
+        let zstd = if tarball.ends_with(".zst") {
+            "--zstd "
+        } else {
+            ""
+        };
         ctx.step(format!("tarball {tarball}"), shell::Command::sh(format!("mkdir -p {TREE} && ln -f {LARGE} {TREE}/large && tar -C /var/tmp {zstd}-cf {tarball}.part rustible-tree && mv {tarball}.part {tarball}")).creates(tarball))?;
     }
     for tarball in TARBALLS {
@@ -170,27 +251,71 @@ fn main(ctx: &mut Ctx, vars: Vars) -> Result<()> {
         if ctx.check_mode() && !ctx.sys().exists(tarball)? {
             continue;
         }
-        let dest = format!("/home/{LOGIN_ACCOUNT}/extracted-{}", tarball.rsplit('.').next().unwrap_or("tar"));
+        let dest = format!(
+            "/home/{LOGIN_ACCOUNT}/extracted-{}",
+            tarball.rsplit('.').next().unwrap_or("tar")
+        );
         let mut login = ctx.as_user(LOGIN_ACCOUNT);
         login.step(format!("{dest} directory"), file::Directory::at(&dest))?;
-        login.step(format!("50 MiB member of {tarball} as {LOGIN_ACCOUNT}"), archive::Extracted::from_path(tarball).to(&dest).creates("rustible-tree/large"))?;
+        login.step(
+            format!("50 MiB member of {tarball} as {LOGIN_ACCOUNT}"),
+            archive::Extracted::from_path(tarball)
+                .to(&dest)
+                .creates("rustible-tree/large"),
+        )?;
         if !ctx.check_mode() {
-            ctx.sys().cmd("cmp").args([LARGE.to_string(), format!("{dest}/rustible-tree/large")]).run().with_context(|| format!("the member extracted from {tarball} is not the 50 MiB file"))?;
+            ctx.sys()
+                .cmd("cmp")
+                .args([LARGE.to_string(), format!("{dest}/rustible-tree/large")])
+                .run()
+                .with_context(|| {
+                    format!("the member extracted from {tarball} is not the 50 MiB file")
+                })?;
             // The tree and its one member, and nothing staged beside them.
             let tree = PathBuf::from(format!("{dest}/rustible-tree"));
             let left = (ctx.sys().read_dir(&dest)?, ctx.sys().read_dir(&tree)?);
-            ensure!(left == (vec![tree.clone()], vec![tree.join("large")]), "extracting {tarball} left more than its member in {dest}: {left:?}");
+            ensure!(
+                left == (vec![tree.clone()], vec![tree.join("large")]),
+                "extracting {tarball} left more than its member in {dest}: {left:?}"
+            );
         }
     }
 
     // An account with no home at all: its helper runs from a private copy
     // in the temp directory, which removes itself.
-    let nohome = ctx.step(format!("{NOHOME_ACCOUNT} account"), user::Present::new(NOHOME_ACCOUNT).system(true).create_home(false).home("/nonexistent"))?;
-    ctx.step(NOHOME_DIR, file::Directory::at(NOHOME_DIR).owner(nohome.uid, nohome.gid).mode(0o700))?;
-    ctx.as_user(NOHOME_ACCOUNT).step(format!("marker as {NOHOME_ACCOUNT}"), file::Copy::from_str(AS_USER_MARKER).to(format!("{NOHOME_DIR}/as-user-marker")).mode(0o600))?;
+    let nohome = ctx.step(
+        format!("{NOHOME_ACCOUNT} account"),
+        user::Present::new(NOHOME_ACCOUNT)
+            .system(true)
+            .create_home(false)
+            .home("/nonexistent"),
+    )?;
+    ctx.step(
+        NOHOME_DIR,
+        file::Directory::at(NOHOME_DIR)
+            .owner(nohome.uid, nohome.gid)
+            .mode(0o700),
+    )?;
+    ctx.as_user(NOHOME_ACCOUNT).step(
+        format!("marker as {NOHOME_ACCOUNT}"),
+        file::Copy::from_str(AS_USER_MARKER)
+            .to(format!("{NOHOME_DIR}/as-user-marker"))
+            .mode(0o600),
+    )?;
     // That copy deleted itself and its directory as the helper started.
-    let left: Vec<_> = ctx.sys().read_dir("/tmp")?.into_iter().filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("rustible-"))).collect();
-    ensure!(left.is_empty(), "the {NOHOME_ACCOUNT} helper's temp copy was left behind: {left:?}");
+    let left: Vec<_> = ctx
+        .sys()
+        .read_dir("/tmp")?
+        .into_iter()
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("rustible-"))
+        })
+        .collect();
+    ensure!(
+        left.is_empty(),
+        "the {NOHOME_ACCOUNT} helper's temp copy was left behind: {left:?}"
+    );
 
     Ok(())
 }

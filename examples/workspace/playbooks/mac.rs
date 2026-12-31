@@ -24,7 +24,10 @@ fn main(ctx: &mut Ctx) -> Result<()> {
         "this playbook is for macOS targets; this host reports {:?}",
         f.os
     );
-    ensure!(f.is_root, "this playbook needs root, which means sudo worked");
+    ensure!(
+        f.is_root,
+        "this playbook needs root, which means sudo worked"
+    );
     ctx.log(format!("{:?} on {:?}, root={}", f.os, f.arch, f.is_root));
 
     // What the mac says it is, through its own tools rather than through
@@ -38,7 +41,9 @@ fn main(ctx: &mut Ctx) -> Result<()> {
     // own sudo, over the real SSH transport.
     ctx.step(
         "spike directory",
-        file::Directory::at("/etc/rustible-spike").mode(0o755).owner(0, 0),
+        file::Directory::at("/etc/rustible-spike")
+            .mode(0o755)
+            .owner(0, 0),
     )?;
     ctx.step(
         "marker file",

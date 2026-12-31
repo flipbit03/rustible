@@ -1,11 +1,11 @@
 //! The `rustible` command (vision doc section 3): `init`, `playbook
-//! run|list|create`, `inventory show|check`, `toolchain install`. Noun
-//! first, then verb. The
+//! run|list|create`, `inventory show|check`, `toolchain install`, `fmt`.
+//! Noun first, then verb, except what is about the workspace as a whole. The
 //! orchestrator pipeline is `run.rs`; the inventory is the library half
 //! (`rustible_cli::inventory`).
 //!
-//! Exit codes: 0 ok; 1 the inventory, the vars, or a build is wrong; 2 a
-//! host failed; 3 the command line was wrong.
+//! Exit codes: 0 ok; 1 the inventory, the vars, a build, or the formatting is
+//! wrong; 2 a host failed; 3 the command line was wrong.
 
 // See the note in this crate's lib.rs: the CLI runs on the operator's own
 // machine, so vision 7.2's `sys` rule does not apply to it.
@@ -14,6 +14,7 @@
 mod apple_sdk;
 mod create;
 mod describe;
+mod fmt;
 mod init;
 mod render;
 mod run;
@@ -22,7 +23,6 @@ mod transport;
 mod workspace;
 mod zig;
 
-use std::fmt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -40,8 +40,8 @@ const EXIT_USAGE: u8 = 3;
 #[derive(Debug)]
 pub struct Usage(pub String);
 
-impl fmt::Display for Usage {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl std::fmt::Display for Usage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
 }
@@ -92,6 +92,13 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ToolchainCmd,
     },
+    /// Format the workspace with `cargo fmt`, playbooks included.
+    ///
+    /// On its own, `cargo fmt` skips every file under `playbooks/`. This
+    /// formats them all, helpers included, and whatever `cargo fmt` formats
+    /// by itself, such as `src/`. The style is rustfmt's, and the
+    /// workspace's own `rustfmt.toml` if it has one.
+    Fmt(fmt::FmtArgs),
     /// Hidden: the compiler and linker shim that cargo-zigbuild's wrapper
     /// scripts exec. The wrappers name whatever `env::current_exe()` was when
     /// they were written, and in Rustible that is this binary, so every C
@@ -175,8 +182,8 @@ fn dispatch_as_tool() -> Option<Result<()>> {
 /// runtime starts and before anything expensive.
 ///
 /// Only the subcommands that build need a zig: `playbook run` and `inventory
-/// check` (it builds every playbook to check their vars). `init`, `playbook list` and
-/// `inventory show` must never cause a 51 MB download. And neither must a
+/// check` (it builds every playbook to check their vars). `init`, `playbook list`,
+/// `inventory show` and `fmt` must never cause a 51 MB download. And neither must a
 /// typo: an invocation `dispatch` is about to refuse for a stray
 /// `--inventory`, or one that names a file that is not there, is answered
 /// with that refusal and nothing else. The checks here mirror the cheap
@@ -333,6 +340,11 @@ async fn dispatch(cli: Cli) -> Result<u8> {
                 zig::install()
             }
         },
+        Cmd::Fmt(args) => {
+            reject_inventory(&inventory_override, "fmt")?;
+            let ws = Workspace::discover(ws).map_err(|e| usage(format!("{e:#}")))?;
+            fmt::run(&ws, &args)
+        }
         // A failing zig child exits this process with the child's own code,
         // so a failed link is a failed `rustible zig cc`, which is a failed
         // cargo, which is a failed build. Nothing is swallowed on the way.
@@ -687,8 +699,14 @@ mod tests {
             inv
         ])));
 
-        // The real thing.
         std::fs::write(tmp.path().join("rustible.toml"), "").unwrap();
+
+        // The workspace and its inventory are both there, and `fmt` still
+        // builds nothing.
+        assert!(!needs_zig(&cli(&["--workspace", ws, "fmt"])));
+        assert!(!needs_zig(&cli(&["--workspace", ws, "fmt", "--check"])));
+
+        // The real thing.
         assert!(needs_zig(&cli(&[
             "--workspace",
             ws,

@@ -34,22 +34,45 @@ const CAUSE: &str = "sudo: a password is required";
 #[rustible::playbook(hosts = "vagrant", ssh_user = "rustible-login")]
 fn main(ctx: &mut Ctx) -> Result<()> {
     let f = ctx.facts();
-    ensure!(f.user == ACCOUNT, "logged in as `{}`, not `{ACCOUNT}`: the playbook's ssh_user did not reach ssh", f.user);
-    ensure!(!f.is_root, "running as root, so the login was not `{ACCOUNT}`");
+    ensure!(
+        f.user == ACCOUNT,
+        "logged in as `{}`, not `{ACCOUNT}`: the playbook's ssh_user did not reach ssh",
+        f.user
+    );
+    ensure!(
+        !f.is_root,
+        "running as root, so the login was not `{ACCOUNT}`"
+    );
 
     // Written as the login user, into its own home: no escalation anywhere.
-    ctx.step("marker in the login's home", file::Copy::from_str("written by rustible as rustible-login\n").to(format!("/home/{ACCOUNT}/rustible-login-marker")).mode(0o644))?;
+    ctx.step(
+        "marker in the login's home",
+        file::Copy::from_str("written by rustible as rustible-login\n")
+            .to(format!("/home/{ACCOUNT}/rustible-login-marker"))
+            .mode(0o644),
+    )?;
 
     // Escalation runs from the login, and this one has no sudo, so the
     // helper's `sudo -n` is refused before the op reads anything. The op only
     // asks that `/root` exists, so were sudo ever to let it through, nothing
     // would change before the `bail!` below says so.
-    match ctx.as_root().step("root is out of reach", file::Directory::at("/root")) {
-        Ok(_) => bail!("`{ACCOUNT}` escalated to root, but the Vagrantfile gives it no sudo: the escalation this step exists to see fail did not"),
+    match ctx
+        .as_root()
+        .step("root is out of reach", file::Directory::at("/root"))
+    {
+        Ok(_) => bail!(
+            "`{ACCOUNT}` escalated to root, but the Vagrantfile gives it no sudo: the escalation this step exists to see fail did not"
+        ),
         Err(e) => {
             let chain = e.chain();
-            ensure!(chain.contains(CAUSE), "the step as root should fail because sudo wants a password (`{CAUSE}`); it said: {chain}");
-            ensure!(chain.matches(NOTE).count() == 1, "the failed escalation should name where the login came from, exactly once: `{NOTE}`; it said: {chain}");
+            ensure!(
+                chain.contains(CAUSE),
+                "the step as root should fail because sudo wants a password (`{CAUSE}`); it said: {chain}"
+            );
+            ensure!(
+                chain.matches(NOTE).count() == 1,
+                "the failed escalation should name where the login came from, exactly once: `{NOTE}`; it said: {chain}"
+            );
             ctx.log("escalating as `rustible-login` failed, naming the playbook's ssh_user");
         }
     }

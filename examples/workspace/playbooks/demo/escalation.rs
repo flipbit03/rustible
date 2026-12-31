@@ -8,7 +8,10 @@ use rustible_std::file;
 #[rustible::playbook(hosts = "vagrant")]
 fn main(ctx: &mut Ctx) -> Result<()> {
     let f = ctx.facts();
-    ensure!(!f.is_root, "run this playbook unescalated; it escalates per step");
+    ensure!(
+        !f.is_root,
+        "run this playbook unescalated; it escalates per step"
+    );
     let line = format!("rustible m5 escalation test on {}", f.hostname);
 
     ctx.as_root().step(

@@ -25,7 +25,10 @@ const NOHOME_DIR: &str = "/var/lib/rustible-nohome";
 #[rustible::playbook(hosts = "vagrant-escalate-user", escalate = true)]
 fn main(ctx: &mut Ctx) -> Result<()> {
     let user = ctx.facts().user.clone();
-    ensure!(!ctx.facts().is_root, "running as root: the host's escalate_user did not reach the launch");
+    ensure!(
+        !ctx.facts().is_root,
+        "running as root: the host's escalate_user did not reach the launch"
+    );
     let dir = match user.as_str() {
         LOGIN_ACCOUNT => format!("/home/{LOGIN_ACCOUNT}"),
         NOHOME_ACCOUNT => NOHOME_DIR.to_string(),
@@ -33,6 +36,11 @@ fn main(ctx: &mut Ctx) -> Result<()> {
     };
 
     // Written by the launched binary itself, so its owner is who ran it.
-    ctx.step(format!("marker as {user}"), file::Copy::from_str("written by rustible as its escalate_user\n").to(format!("{dir}/escalate-user-marker")).mode(0o600))?;
+    ctx.step(
+        format!("marker as {user}"),
+        file::Copy::from_str("written by rustible as its escalate_user\n")
+            .to(format!("{dir}/escalate-user-marker"))
+            .mode(0o600),
+    )?;
     Ok(())
 }

@@ -155,6 +155,7 @@ fn subcommands_that_read_no_inventory_refuse_the_flag() {
         vec!["playbook", "list"],
         vec!["playbook", "create", "playbooks/x.rs"],
         vec!["toolchain", "install"],
+        vec!["fmt"],
     ] {
         let mut args = vec!["--inventory", "other.kdl"];
         args.extend_from_slice(&cmd);
