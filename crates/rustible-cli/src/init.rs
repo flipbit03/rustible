@@ -168,7 +168,7 @@ pub fn run(args: InitArgs) -> Result<()> {
                      not published and\n         never will be, and cargo will refuse to \
                      resolve it.\n\n         Point it at your checkout instead:\n\n           \
                      rustible init --path-deps /path/to/rustible {}\n\n         \
-                     Or install a published build: cargo install rustible-cli\n",
+                     Or install a published build: cargo install rustible-cli --locked\n",
                     dir.display()
                 );
             }
