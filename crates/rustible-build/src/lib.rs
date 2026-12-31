@@ -334,8 +334,20 @@ pub fn render(found: &[Discovered]) -> String {
     );
     for d in found {
         let ident = module_ident(&d.name);
+        // An attribute on a `mod` line covers the whole playbook and every
+        // helper file it loads, so this allows only what our own generated
+        // code causes, never `clippy::all`, which hid every clippy lint in
+        // a playbook:
+        // - `non_snake_case`: `ident` keeps a capital from the path;
+        // - `dead_code`: playbooks that share a `mod helpers;` each compile
+        //   it, and each would warn about what only another one uses;
+        // - `clippy::duplicate_mod`: the same shared file, loaded twice;
+        // - `clippy::duplicated_attributes`: a playbook's own
+        //   `#![allow(dead_code)]` repeats this line's.
+        // `tests/clippy.rs` fails without any one of them, or with `clippy::all`.
         code.push_str(&format!(
-            "#[allow(non_snake_case, dead_code, clippy::all)]\n#[path = {:?}]\npub mod {ident};\n",
+            "#[allow(non_snake_case, dead_code, clippy::duplicate_mod, clippy::duplicated_attributes)]\n\
+             #[path = {:?}]\npub mod {ident};\n",
             d.path.display()
         ));
         registry.push_str(&format!(
