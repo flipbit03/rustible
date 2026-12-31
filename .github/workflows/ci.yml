@@ -54,6 +54,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
+            examples/workspace/target
           key: ci-lint-cargo-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ci-lint-cargo-${{ steps.toolchain.outputs.cachekey }}-
 
@@ -69,6 +70,11 @@ jobs:
       # test API outside its tests.
       - name: Clippy, default features (the test API compiled out)
         run: cargo clippy --workspace -- -D warnings
+
+      # `examples/workspace` is outside the cargo workspace, so neither line
+      # above lints its playbooks.
+      - name: Clippy, example workspace
+        run: cargo clippy --manifest-path examples/workspace/Cargo.toml --all-targets -- -D warnings
 
       # `--lib` keeps the `rustible` facade crate's docs from colliding with
       # the `rustible` binary of rustible-cli in the output directory.
@@ -88,9 +94,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # clippy: `rustible-build`'s own test runs it on generated playbooks.
       - name: Install Rust toolchain
         id: toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Cache cargo registry & build
         uses: actions/cache@v5
@@ -198,9 +207,12 @@ jobs:
 
       # Nothing but Rust is installed here; the runner's own clang serves
       # `cargo test`, as a developer's would. `cargo test` never fetches zig.
+      # clippy, as on Linux, for `rustible-build`'s test.
       - name: Install Rust toolchain
         id: toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Cache cargo registry & build
         uses: actions/cache@v5
