@@ -130,12 +130,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # clippy, as in the job above, for `rustible-build`'s test.
+      # clippy and rustfmt, as in the job above, for the tests that run them.
       - name: Install Rust toolchain
         id: toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
 
       # It holds no lockfile, so it never decides a version: a dependency that
       # has moved since it was saved is downloaded and rebuilt. Keyed by the
