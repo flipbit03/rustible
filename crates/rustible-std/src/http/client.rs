@@ -24,6 +24,7 @@
 //!   attached, and so is a `307`/`308` that would resend a secret body to
 //!   another origin.
 
+use std::borrow::Borrow;
 use std::io::Read;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -424,6 +425,8 @@ fn send_with(agent: &ureq::Agent, req: Outgoing<'_>) -> Result<Incoming> {
             let next = follow_redirect(&method, &url, &headers, secret_body, status, &location)
                 .map_err(|e| Error::msg(format!("{what}: {e}")))?;
             if let Some(next) = next {
+                // The server can name credentials of its own.
+                register_userinfo(&next.url);
                 if hops == MAX_REDIRECTS {
                     bail!(
                         "{first}: stopped after {MAX_REDIRECTS} redirects; the last pointed at {}",
@@ -670,40 +673,44 @@ fn squash(text: &str, max: usize) -> (String, bool) {
 
 /// Register the secret in a URL's userinfo with the run's masker: the
 /// password of a `user:pass@`, or a lone user part (often the token itself),
-/// as written and percent-decoded as the server reads it. The user name
-/// beside a password is not a secret, and is not registered.
+/// and the base64 of the whole pair, which is what `ureq` sends
+/// (`Authorization: Basic`). Each as written and percent-decoded: the server
+/// reads the password decoded, and which pair `ureq` encodes depends on its
+/// version (`ureq-proto` 0.6.2 the one as written, 0.7.3 the decoded one).
+/// The user name beside a password is not a secret, and is not registered.
 pub(crate) fn register_userinfo(url: &str) {
     let Some(info) = userinfo(url) else {
         return;
     };
     let secret = info.split_once(':').map_or(info, |(_, password)| password);
     mask::register(secret);
-    // Made a `Secret`, which registers it, and wipes it when dropped.
-    let _ = Secret::new(percent_decode(secret));
+    // Each made a `Secret`, which registers it, and wipes it when dropped.
+    let mut decoded = Vec::with_capacity(secret.len());
+    decoded.extend(percent_decode(secret));
+    let _ = Secret::new(decoded);
+    // A lone user is sent with an empty password: `user:`. The pair is
+    // encoded as it is read, never held in clear: a `Secret` of it would
+    // mask `root:` in every output, for a `root:@` in the URL.
+    let colon = if info.contains(':') { "" } else { ":" };
+    let _ = Secret::new(base64(info.bytes().chain(colon.bytes())));
+    let _ = Secret::new(base64(percent_decode(info).chain(colon.bytes())));
 }
 
-/// `%XX` decoded, everything else as it is. Never longer than `s`, so the
-/// buffer never grows and leaves no copy behind.
-fn percent_decode(s: &str) -> Vec<u8> {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        let hex = |c: u8| (c as char).to_digit(16);
-        if b[i] == b'%'
-            && let (Some(hi), Some(lo)) = (
-                b.get(i + 1).copied().and_then(hex),
-                b.get(i + 2).copied().and_then(hex),
-            )
+/// `%XX` decoded, everything else as it is. Never more bytes than `s` has.
+fn percent_decode(s: &str) -> impl Iterator<Item = u8> + Clone + '_ {
+    let hex = |c: u8| char::from(c).to_digit(16);
+    let mut rest = s.as_bytes();
+    std::iter::from_fn(move || {
+        if let [b'%', hi, lo, after @ ..] = rest
+            && let (Some(hi), Some(lo)) = (hex(*hi), hex(*lo))
         {
-            out.push((hi * 16 + lo) as u8);
-            i += 3;
-        } else {
-            out.push(b[i]);
-            i += 1;
+            rest = after;
+            return Some((hi * 16 + lo) as u8);
         }
-    }
-    out
+        let (first, after) = rest.split_first()?;
+        rest = after;
+        Some(*first)
+    })
 }
 
 /// The URL's `user:pass` (or `user`), if it has one.
@@ -877,18 +884,20 @@ fn remove_dot_segments(path: &str) -> String {
     format!("/{}", out.join("/"))
 }
 
-/// Standard base64 with padding, for `Authorization: Basic`.
-pub(crate) fn base64(bytes: &[u8]) -> String {
+/// Standard base64 with padding, for `Authorization: Basic`. The buffer is
+/// allocated once, at its full size, so none is freed with a secret in it.
+pub(crate) fn base64(bytes: impl IntoIterator<Item: Borrow<u8>, IntoIter: Clone>) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = match chunk.len() {
-            3 => (chunk[0] as u32) << 16 | (chunk[1] as u32) << 8 | chunk[2] as u32,
-            2 => (chunk[0] as u32) << 16 | (chunk[1] as u32) << 8,
-            _ => (chunk[0] as u32) << 16,
-        };
+    let mut bytes = bytes.into_iter().map(|b| *b.borrow());
+    let mut out = String::with_capacity(bytes.clone().count().div_ceil(3) * 4);
+    while let Some(first) = bytes.next() {
+        let chunk = [Some(first), bytes.next(), bytes.next()];
+        let n = chunk
+            .iter()
+            .fold(0, |n, b| n << 8 | u32::from(b.unwrap_or(0)));
+        let filled = chunk.iter().flatten().count();
         for i in 0..4 {
-            if i <= chunk.len() {
+            if i <= filled {
                 out.push(TABLE[(n >> (18 - 6 * i) & 63) as usize] as char);
             } else {
                 out.push('=');
@@ -1079,6 +1088,34 @@ mod tests {
         assert_eq!(mask_url("http://a@b:c@h/"), "http://a@b:********@h/");
         // The user part may also appear in the scheme or the host.
         assert_eq!(mask_url("http://h@h/"), "http://********@h/");
+    }
+
+    /// The pair is registered encoded, as written and decoded, and never in
+    /// clear: with an empty password, or a lone user, it is a user name and
+    /// a colon, which ordinary output is full of.
+    #[test]
+    fn a_urls_basic_pair_is_registered_encoded_only() {
+        let masked = |text: &str| mask::apply_prefix(1000, |_| text).0;
+        for (userinfo, pairs) in [
+            ("root:", ["root:", "root:"]),
+            ("bob", ["bob:", "bob:"]),
+            (
+                "al%69ce:n0t%2Dreal",
+                ["al%69ce:n0t%2Dreal", "alice:n0t-real"],
+            ),
+            // Only what is an escape is decoded, and not to text at that.
+            ("eve:%zz%4%FF", ["eve:%zz%4%FF", "eve:%zz%4\u{FF}"]),
+        ] {
+            register_userinfo(&format!("http://{userinfo}@h/"));
+            for pair in pairs {
+                let latin1: Vec<u8> = pair.chars().map(|c| c as u8).collect();
+                assert_eq!(masked(&base64(&latin1)), "<secret>", "{pair}");
+            }
+        }
+        for text in ["root: denied", "bob: denied", "alice: denied"] {
+            assert_eq!(masked(text), text);
+        }
+        assert_eq!(masked("alice:n0t-real"), "alice:<secret>");
     }
 
     #[test]
