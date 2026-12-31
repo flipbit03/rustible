@@ -86,8 +86,11 @@ function calls in principle, but they are not the same thing in practice: see
 On the machine you run Rustible *from* (the controller):
 
 ```sh
-cargo install rustible-cli
+cargo install rustible-cli --locked
 ```
+
+Keep `--locked`: without it cargo takes the newest dependencies, and one of
+them may need a newer Rust than yours.
 
 On the controller: rustup, a C compiler (`cc`, `gcc` or `clang` — cargo uses
 it for the workspace, as in any Rust project with a C dependency), and `curl`.
@@ -228,7 +231,7 @@ build and `--check` as above.
 
 ```sh
 git -C /path/to/rustible pull
-cargo install --path /path/to/rustible/crates/rustible-cli
+cargo install --path /path/to/rustible/crates/rustible-cli --locked
 rustible init --refresh .
 ```
 
