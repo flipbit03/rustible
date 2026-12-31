@@ -77,10 +77,10 @@
 //!
 //! # Redirects and secrets
 //!
-//! Redirects are followed by Rustible's own loop, not `ureq`'s, because
-//! `ureq` strips only `Authorization` and `Cookie` when it follows one, and
-//! a key in `X-API-Key` would follow a redirect to any host. At most
-//! [`MAX_REDIRECTS`] hops. On each:
+//! Redirects are followed by Rustible's own loop, not `ureq`'s, because the
+//! only credentials `ureq` strips when it follows one are `Authorization`
+//! and `Cookie`, and a key in `X-API-Key` would follow a redirect to any
+//! host. At most [`MAX_REDIRECTS`] hops. On each:
 //!
 //! - `301` and `302` keep a `GET` or `HEAD` and turn any other method into a
 //!   `GET` without its body; `303` is a `GET` without the body (a `HEAD`

@@ -3,10 +3,10 @@
 //! [`crate::tls`] provider, and the redirect loop both of them go through.
 //!
 //! **Redirects are followed here, not by `ureq`.** The agent's own limit is
-//! zero, so every 3xx comes back to [`send`], which decides. `ureq` 3.4
-//! strips only `Authorization` and `Cookie` when it follows a redirect
-//! (`ureq-proto` 0.6, `src/client/redirect.rs`), so a key sent as
-//! `X-API-Key` would follow a redirect to any host. Here:
+//! zero, so every 3xx comes back to [`send`], which decides. The only
+//! credentials `ureq` strips when it follows a redirect are `Authorization`
+//! and `Cookie` (`ureq-proto` 0.7, `src/client/redirect.rs`), so a key sent
+//! as `X-API-Key` would follow a redirect to any host. Here:
 //!
 //! - at most [`MAX_REDIRECTS`] hops;
 //! - `301`/`302` keep a `GET` or `HEAD` and turn any other method into a
@@ -32,7 +32,7 @@ use rustible_sdk::mask;
 use rustible_sdk::prelude::*;
 use ureq::http::{self, HeaderName, HeaderValue, Method};
 
-use super::transport::{connector, idle_cap};
+use super::transport::CheckedConnector;
 use super::validate_url;
 
 /// The most redirects a request follows before it fails.
@@ -41,25 +41,38 @@ pub const MAX_REDIRECTS: usize = 10;
 /// The agent every request goes through, built once: an `Agent` carries its
 /// connection pool and its lazily built rustls configuration, so building
 /// one per request would re-parse the bundled root store each time. Its
-/// connections are ureq's own, wrapped as [`super::transport`] describes.
+/// connections are ureq's own, wrapped in
+/// [`Checked`](super::transport::Checked).
 fn agent() -> &'static ureq::Agent {
-    use ureq::unversioned::resolver::DefaultResolver;
-
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
-        let tls = ureq::tls::TlsConfig::builder()
-            .unversioned_rustls_crypto_provider(crate::tls::provider())
-            .build();
-        let config = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .http_status_as_error(false)
-            // `send` follows redirects itself; see the module docs.
-            .max_redirects(0)
-            .allow_non_standard_methods(true)
-            .user_agent(concat!("rustible/", env!("CARGO_PKG_VERSION")))
-            .build();
-        ureq::Agent::with_parts(config, connector(), DefaultResolver::default())
+        agent_with(
+            ureq::tls::TlsConfig::builder()
+                .unversioned_rustls_crypto_provider(crate::tls::provider())
+                .build(),
+        )
     })
+}
+
+/// [`agent`] with its TLS settings given, which a test uses to reach a
+/// server whose certificate nothing trusts.
+fn agent_with(tls: ureq::tls::TlsConfig) -> ureq::Agent {
+    use ureq::unversioned::resolver::DefaultResolver;
+    use ureq::unversioned::transport::{Connector, DefaultConnector};
+
+    let config = ureq::Agent::config_builder()
+        .tls_config(tls)
+        .http_status_as_error(false)
+        // `send` follows redirects itself; see the module docs.
+        .max_redirects(0)
+        .allow_non_standard_methods(true)
+        .user_agent(concat!("rustible/", env!("CARGO_PKG_VERSION")))
+        .build();
+    ureq::Agent::with_parts(
+        config,
+        DefaultConnector::new().chain(CheckedConnector),
+        DefaultResolver::default(),
+    )
 }
 
 /// A request header's value: plain, or a [`Secret`] that never appears in
@@ -216,7 +229,8 @@ pub(crate) struct Incoming {
     pub(crate) what: String,
     head: bool,
     deadline: Option<(Instant, Duration)>,
-    /// The longest wait for more of the body ([`Timeout::Head`]).
+    /// The longest wait for more of the body ([`Timeout::Head`]), which
+    /// ureq keeps; here to say how long it was.
     idle: Option<Duration>,
     resp: http::Response<ureq::Body>,
 }
@@ -292,11 +306,10 @@ impl Incoming {
         if self.head {
             return String::new();
         }
-        let idle = self.idle;
         let reader = self.resp.body_mut().as_reader();
         let (start, cut) = mask::apply_prefix(n, |want| {
             let mut out = Vec::new();
-            let _ = idle_cap(idle, || reader.take(want as u64).read_to_end(&mut out));
+            let _ = reader.take(want as u64).read_to_end(&mut out);
             String::from_utf8_lossy(&out).into_owned()
         });
         let (line, squashed) = squash(&start, n);
@@ -330,7 +343,7 @@ impl Body {
         };
         let what = &self.what;
         let n = loop {
-            match idle_cap(self.idle, || reader.read(buf)) {
+            match reader.read(buf) {
                 Ok(n) => break n,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(e) => {
@@ -359,6 +372,11 @@ impl Body {
 /// Send `req`, following redirects as the module docs describe. Contacts
 /// the network: never call it from an op's `check` (vision 12).
 pub(crate) fn send(req: Outgoing<'_>) -> Result<Incoming> {
+    send_with(agent(), req)
+}
+
+/// [`send`] on a given agent.
+fn send_with(agent: &ureq::Agent, req: Outgoing<'_>) -> Result<Incoming> {
     let Outgoing {
         mut method,
         mut url,
@@ -376,6 +394,7 @@ pub(crate) fn send(req: Outgoing<'_>) -> Result<Incoming> {
     loop {
         let what = format!("{method} {}", mask_url(&url));
         let resp = hop(
+            agent,
             &method,
             &url,
             &headers,
@@ -485,6 +504,7 @@ pub(crate) fn follow_redirect(
 
 /// One exchange, no redirect followed.
 fn hop(
+    agent: &ureq::Agent,
     method: &Method,
     url: &str,
     headers: &[HeaderSpec],
@@ -508,8 +528,8 @@ fn hop(
         None => None,
     };
     let result = match body {
-        Some(bytes) => run(builder.body(bytes), timeout, remaining)?,
-        None => run(builder.body(()), timeout, remaining)?,
+        Some(bytes) => run(agent, builder.body(bytes), timeout, remaining)?,
+        None => run(agent, builder.body(()), timeout, remaining)?,
     };
     result.map_err(|e| {
         timed_out(&e, deadline)
@@ -536,19 +556,24 @@ fn untrusted_certificate(e: &ureq::Error) -> Option<String> {
     }
 }
 
-/// Run one built request on the shared agent with its timeouts.
+/// Run one built request on `agent` with its timeouts.
 fn run<B: ureq::AsSendBody>(
+    agent: &ureq::Agent,
     req: std::result::Result<http::Request<B>, http::Error>,
     timeout: Timeout,
     remaining: Option<Duration>,
 ) -> std::result::Result<std::result::Result<http::Response<ureq::Body>, ureq::Error>, String> {
     let req = req.map_err(|e| e.to_string())?;
-    let agent = agent();
     let config = agent.configure_request(req).timeout_global(remaining);
     let config = match timeout {
+        // ureq's body timeout is for the whole body. `timeout_per_read` is
+        // for each read of the socket, under the TLS, so a body that keeps
+        // arriving is never cut; it cannot come before the other two, which
+        // are as long and started earlier.
         Timeout::Head(d) => config
             .timeout_connect(Some(d))
-            .timeout_recv_response(Some(d)),
+            .timeout_recv_response(Some(d))
+            .timeout_per_read(Some(d)),
         Timeout::Total(_) => config,
     };
     Ok(agent.run(config.build()))
@@ -565,12 +590,11 @@ fn timed_out(e: &ureq::Error, deadline: Option<(Instant, Duration)>) -> Option<S
     }
 }
 
-/// A wait for the body cut by [`Timeout::Head`]'s cap says how long the
-/// server was silent: under that timeout, ureq sets no deadline of its own
-/// on the body, so a timeout there is the cap's.
+/// A wait for the body that [`Timeout::Head`] cut says how long the server
+/// was silent, rather than ureq's `per read`.
 fn went_silent(e: &ureq::Error, idle: Option<Duration>) -> Option<String> {
     match (e, idle) {
-        (ureq::Error::Timeout(_), Some(d)) => Some(format!(
+        (ureq::Error::Timeout(ureq::Timeout::PerRead), Some(d)) => Some(format!(
             "timed out: no data from the server for {d:?} (the timeout bounds each wait for the body; raise it with .timeout())"
         )),
         _ => None,
@@ -866,7 +890,123 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+    use std::net::TcpListener;
+
+    use super::super::test_server::serve_tls_record;
     use super::*;
+
+    /// A `GET` of `url` as [`Download`](super::super::Download) sends it,
+    /// the certificate not verified: the status is a 200, and this is its
+    /// body or the error.
+    fn get(url: &str, timeout: Duration) -> std::result::Result<Vec<u8>, String> {
+        let agent = agent_with(
+            ureq::tls::TlsConfig::builder()
+                .unversioned_rustls_crypto_provider(crate::tls::provider())
+                .disable_verification(true)
+                .build(),
+        );
+        let resp = send_with(
+            &agent,
+            Outgoing {
+                method: Method::GET,
+                url: url.to_string(),
+                headers: vec![],
+                body: None,
+                follow: true,
+                timeout: Timeout::Head(timeout),
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        assert_eq!(resp.status, 200);
+        resp.read(None).map_err(|e| Error::from(e).to_string())
+    }
+
+    const SIZED: &str = "HTTP/1.1 200 OK\r\nContent-Length: 16000\r\n\r\n";
+    const UNSIZED: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n";
+
+    /// #112 over TLS: the timeout bounds each wait for bytes from the
+    /// socket, not the arrival of a whole TLS record, of which rustls
+    /// returns nothing until all of it is there. Here a record takes four
+    /// times the timeout to arrive, a piece every 60 ms, and is read whole.
+    #[test]
+    fn a_tls_record_that_keeps_arriving_is_not_cut() {
+        let body = vec![b'x'; 16_000];
+        let url = serve_tls_record(SIZED, body.clone(), |socket, record, _| {
+            for piece in record.chunks(record.len().div_ceil(20)) {
+                std::thread::sleep(Duration::from_millis(60));
+                socket.write_all(piece).unwrap();
+            }
+        });
+        let started = Instant::now();
+        assert_eq!(get(&url, Duration::from_millis(300)).unwrap(), body);
+        assert!(started.elapsed() > Duration::from_millis(900));
+    }
+
+    /// #112 over TLS: a server that goes silent in the middle of a record
+    /// fails the read, and the error says for how long it was silent.
+    #[test]
+    fn a_tls_record_that_stalls_fails() {
+        let url = serve_tls_record(SIZED, vec![b'x'; 16_000], |socket, record, _| {
+            socket.write_all(&record[..record.len() / 2]).unwrap();
+            // Silent, and open, until the client gives up.
+            let _ = socket.set_read_timeout(Some(Duration::from_secs(10)));
+            let _ = socket.read(&mut [0; 1]);
+        });
+        let started = Instant::now();
+        assert_eq!(
+            get(&url, Duration::from_millis(300)).unwrap_err(),
+            format!(
+                "GET {url}: reading the body: timed out: no data from the server for 300ms \
+                 (the timeout bounds each wait for the body; raise it with .timeout())"
+            )
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// #112 over TLS: a body that only the end of the connection ends is
+    /// whole at a `close_notify`, and cut short without one, which rustls
+    /// alone can tell: the socket closes cleanly both times.
+    #[test]
+    fn an_unsized_tls_body_is_whole_only_at_a_close_notify() {
+        let body = vec![b'x'; 1000];
+        let url = serve_tls_record(UNSIZED, body.clone(), |socket, record, close_notify| {
+            socket.write_all(record).unwrap();
+            socket.write_all(close_notify).unwrap();
+        });
+        assert_eq!(get(&url, Duration::from_secs(10)).unwrap(), body);
+
+        let url = serve_tls_record(UNSIZED, body, |socket, record, _| {
+            socket.write_all(record).unwrap();
+        });
+        let e = get(&url, Duration::from_secs(10)).unwrap_err();
+        assert!(
+            e.starts_with(&format!(
+                "GET {url}: reading the body: io: the connection ended without a TLS \
+                 close_notify before the response was complete ("
+            )),
+            "{e}"
+        );
+    }
+
+    /// A server that takes the connection and says nothing fails in the
+    /// phase it stalled, the TLS handshake or the response head, and not as
+    /// a wait for the body, though all three have the same timeout.
+    #[test]
+    fn a_stall_before_the_body_names_its_phase() {
+        // Never accepted: the kernel completes the connection by itself.
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = silent.local_addr().unwrap();
+        for (scheme, phase) in [("https", "connect"), ("http", "receive response")] {
+            let url = format!("{scheme}://{at}/");
+            let started = Instant::now();
+            assert_eq!(
+                get(&url, Duration::from_millis(300)).unwrap_err(),
+                format!("GET {url}: timeout: {phase}")
+            );
+            assert!(started.elapsed() < Duration::from_secs(5), "{scheme}");
+        }
+    }
 
     // ---- pure ----
 

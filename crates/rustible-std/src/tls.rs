@@ -26,8 +26,16 @@
 //! [`http::Request::send`](crate::http::Request::send), which already uses
 //! this provider and adds the redirect, secret and size policy of
 //! `rustible_std::http`; that is what `rustible-github` does. A collection
-//! that needs its own `ureq` agent anyway makes one call, when the agent is
-//! built. There is nothing to do per request.
+//! that needs its own `ureq` agent anyway depends on ureq without its default
+//! features, which since 3.6.0 bring in `aws-lc-rs`, a bundled C library,
+//! instead of `ring`:
+//!
+//! ```toml
+//! ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+//! ```
+//!
+//! and makes one call, when the agent is built. There is nothing to do per
+//! request.
 //!
 //! ```no_run
 //! use rustible_std::tls;

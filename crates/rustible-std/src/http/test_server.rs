@@ -4,7 +4,7 @@
 //! connection, so ureq cannot pool.
 
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -211,26 +211,32 @@ pub(crate) fn serve(routes: Vec<Route>) -> Server {
     Server { base, hits, seen }
 }
 
-/// An `https://` server on 127.0.0.1 whose certificate is self-signed, so
-/// no client that verifies against Mozilla's roots can finish a handshake
-/// with it. Returns its base URL. The certificate and key in `testdata/`
-/// were made for this with `openssl req -x509 -newkey ec ... -subj
-/// /CN=localhost`, valid for a hundred years, and name nothing real.
-pub(crate) fn serve_untrusted_tls() -> String {
+/// A TLS server's settings with a self-signed certificate, so no client
+/// that verifies against Mozilla's roots can finish a handshake with it.
+/// The certificate and key in `testdata/` were made for this with `openssl
+/// req -x509 -newkey ec ... -subj /CN=localhost`, valid for a hundred
+/// years, and name nothing real.
+fn self_signed() -> Arc<rustls::ServerConfig> {
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
     let cert =
         CertificateDer::from(include_bytes!("testdata/self-signed-localhost.cert.der").to_vec());
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
         include_bytes!("testdata/self-signed-localhost.key.der").to_vec(),
     ));
-    let config = Arc::new(
+    Arc::new(
         rustls::ServerConfig::builder_with_provider(crate::tls::provider())
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_no_client_auth()
             .with_single_cert(vec![cert], key)
             .unwrap(),
-    );
+    )
+}
+
+/// An `https://` server on 127.0.0.1 with the [`self_signed`] certificate,
+/// for a client that refuses it. Returns its base URL.
+pub(crate) fn serve_untrusted_tls() -> String {
+    let config = self_signed();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("https://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -246,4 +252,48 @@ pub(crate) fn serve_untrusted_tls() -> String {
         }
     });
     base
+}
+
+/// An `https://` server on 127.0.0.1 with the [`self_signed`] certificate,
+/// for one request of a client that does not verify it. It answers with
+/// `head`, and hands `send` the socket, `body` as the one TLS record it goes
+/// out in, and the `close_notify` that would end the connection cleanly, to
+/// write as it likes; the socket closes when `send` returns. Returns the
+/// URL.
+pub(crate) fn serve_tls_record(
+    head: &'static str,
+    body: Vec<u8>,
+    send: impl FnOnce(&mut TcpStream, &[u8], &[u8]) + Send + 'static,
+) -> String {
+    assert!(body.len() <= 16 << 10, "more than one record");
+    let config = self_signed();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("https://{}/", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.set_nodelay(true).unwrap();
+        let mut tls = rustls::ServerConnection::new(config).unwrap();
+        let mut stream = rustls::Stream::new(&mut tls, &mut socket);
+        let mut request = vec![];
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            stream.read_exact(&mut byte).unwrap();
+            request.push(byte[0]);
+        }
+        stream.write_all(head.as_bytes()).unwrap();
+        stream.flush().unwrap();
+        let wire = |tls: &mut rustls::ServerConnection| {
+            let mut out = vec![];
+            while tls.wants_write() {
+                tls.write_tls(&mut out).unwrap();
+            }
+            out
+        };
+        tls.writer().write_all(&body).unwrap();
+        let record = wire(&mut tls);
+        tls.send_close_notify();
+        let close_notify = wire(&mut tls);
+        send(&mut socket, &record, &close_notify);
+    });
+    url
 }
