@@ -2487,6 +2487,84 @@ mod tests {
         );
     }
 
+    /// `ureq` sends a URL's `user:pass@` as the base64 of the pair, and a
+    /// user alone as the base64 of `user:`; which spelling it encodes, as
+    /// written or percent-decoded, depends on its version. A server that
+    /// echoes the header, or names either spelling, does not put the
+    /// password into the error, base64 or not.
+    #[test]
+    fn an_echoed_basic_pair_from_the_url_is_masked() {
+        let cases = [
+            // The userinfo, the pair as written, the pair decoded.
+            ("bob:n0t-real", "bob:n0t-real", "bob:n0t-real"),
+            (
+                "b%6Fb:p%40ss%3Aw0rd",
+                "b%6Fb:p%40ss%3Aw0rd",
+                "bob:p@ss:w0rd",
+            ),
+            ("fake-t0ken", "fake-t0ken:", "fake-t0ken:"),
+            ("fake%2Ft0ken%3A", "fake%2Ft0ken%3A:", "fake/t0ken::"),
+        ];
+        for (userinfo, written, decoded) in cases {
+            let encoded = [written, decoded].map(|pair| base64(pair.as_bytes()));
+            let s = serve(vec![
+                ("/echo", 422, vec![("X-Echo", String::new())], vec![]),
+                (
+                    "/names",
+                    401,
+                    vec![],
+                    format!("not {}, not {}", encoded[0], encoded[1]).into_bytes(),
+                ),
+            ]);
+            let get = |path: &str| {
+                let at = format!("http://{userinfo}@");
+                step(false, Request::get(s.url(path).replace("http://", &at)))
+            };
+            let (r, sink) = get("/echo");
+            let seen = &s.seen()[0];
+            let sent = seen.header("authorization").expect("credentials");
+            assert!(
+                encoded.iter().any(|e| sent == format!("Basic {e}")),
+                "{userinfo} went out as {sent}"
+            );
+            for text in [r.unwrap_err().chain(), failure_note(&sink)] {
+                assert!(text.contains("authorization: Basic <secret>"), "{text}");
+                assert!(!encoded.iter().any(|e| text.contains(e)), "{text}");
+            }
+            let (r, sink) = get("/names");
+            for text in [r.unwrap_err().chain(), failure_note(&sink)] {
+                assert!(text.ends_with("not <secret>, not <secret>"), "{text}");
+            }
+        }
+    }
+
+    /// A redirect can name credentials of its own, which are sent the same
+    /// way, so they are masked the same way when the next server echoes
+    /// them.
+    #[test]
+    fn an_echoed_basic_pair_from_a_redirect_is_masked() {
+        let target = serve(vec![(
+            "/echo",
+            422,
+            vec![("X-Echo", String::new())],
+            vec![],
+        )]);
+        let to = target
+            .url("/echo")
+            .replace("http://", "http://alice:n0t-real-either@");
+        let first = serve(vec![("/away", 302, vec![("Location", to)], vec![])]);
+        let (r, sink) = step(false, Request::get(first.url("/away")));
+        let encoded = base64(b"alice:n0t-real-either");
+        assert_eq!(
+            target.seen()[0].header("authorization"),
+            Some(format!("Basic {encoded}").as_str())
+        );
+        for text in [r.unwrap_err().chain(), failure_note(&sink)] {
+            assert!(text.contains("authorization: Basic <secret>"), "{text}");
+            assert!(!text.contains(&encoded), "{text}");
+        }
+    }
+
     /// #122: a server that answers with the secret as the request carried
     /// it, form-encoded, JSON-escaped, or raw, has it masked in the status
     /// error the run emits, each form as `.form`, `.json` and `.body` wrote
