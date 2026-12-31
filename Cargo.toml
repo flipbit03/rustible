@@ -41,7 +41,8 @@ similar = "2"
 # At least 3.5.0, the first version with `timeout_per_read`, which `Download`'s
 # timeout is. Not capped, so a user's crate that needs a newer 3.x still
 # resolves: `rustible-std` uses ureq's `unversioned` API, which a minor
-# release may change, and one that breaks it is fixed when it is reported.
+# release may change, and CI's newest-dependencies job goes red on one that
+# breaks it.
 ureq = { version = "3.5.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
 regex = "1"
