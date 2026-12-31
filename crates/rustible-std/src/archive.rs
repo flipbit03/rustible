@@ -1104,15 +1104,15 @@ const PAX_GLOBAL_LIMIT: u64 = 1 << 20;
 ///
 /// The `tar` crate returns a global header as an entry of its own, so its
 /// records are read as bytes, at most [`PAX_GLOBAL_LIMIT`] of them, and
-/// scanned for `GNU.sparse.`, without parsing; an `x` header ahead of it,
-/// which the crate attaches to it, is checked parsed, as a member's. A
-/// member's own records the crate has already read and offers only
-/// parsed, so a record it cannot parse is skipped, as the crate's own
-/// xattr extraction skips it, unlike GNU tar, which reads some of those
-/// (a sparse record there can go unseen; `[ISSUE-80]` has the shapes).
-/// The crate splits records on newlines, so a value holding one (a binary
-/// xattr, a multi-line `comment`) reads as malformed, and refusing the
-/// archive over it would refuse legal archives.
+/// scanned for `GNU.sparse.`, without parsing. An `x` header ahead of it
+/// the crate attaches to it, up to 0.4.46, and is checked parsed, as a
+/// member's; 0.4.47 fails on one. A member's own records the crate has
+/// already read and offers only parsed, so a record it cannot parse is
+/// skipped, as the crate's own xattr extraction skips it, unlike GNU tar,
+/// which reads some of those (a sparse record there can go unseen;
+/// `[ISSUE-80]` has the shapes). The crate splits records on newlines, so
+/// a value holding one (a binary xattr, a multi-line `comment`) reads as
+/// malformed, and refusing the archive over it would refuse legal archives.
 fn pax_sparse<R: Read>(entry: &mut tar::Entry<'_, R>, raw: &Path) -> Result<Option<String>> {
     if entry.header().entry_type().is_pax_global_extensions() {
         // Read whole to scan it, so bounded first: a size field is the
@@ -1133,10 +1133,11 @@ fn pax_sparse<R: Read>(entry: &mut tar::Entry<'_, R>, raw: &Path) -> Result<Opti
                 "the archive's pax global header declares GNU sparse records".to_string(),
             ));
         }
-        // A held `x` header is attached to the next entry the crate
-        // returns, and a global header counts; GNU tar applies it to the
-        // member after. Read after the global header's own data, which
-        // `pax_extensions` would otherwise read in its place.
+        // Up to 0.4.46, which a workspace may still have, the crate
+        // attaches a held `x` header to the next entry it returns, and a
+        // global header counts; GNU tar applies it to the member after.
+        // Read after the global header's own data, which `pax_extensions`
+        // would otherwise read in its place.
         let attached = entry
             .pax_extensions()
             .context("reading the pax header ahead of the archive's global header")?
@@ -2659,10 +2660,12 @@ mod tests {
         }
     }
 
-    /// The `tar` crate attaches a held `x` header to the next entry it
-    /// returns, a global header included, where GNU tar applies it to the
-    /// member after. Sparse records arriving that way are refused too,
-    /// whether or not `.strip_components` drops the global header itself.
+    /// GNU tar applies an `x` header to the member after it, past a global
+    /// header in between. The `tar` crate up to 0.4.46 attaches it to the
+    /// global header, where `pax_sparse` refuses its sparse records; 0.4.47
+    /// refuses the archive itself. A workspace may have either version, so
+    /// either refusal will do, and nothing is extracted, whether or not
+    /// `.strip_components` drops the global header.
     #[test]
     fn sparse_records_in_a_pax_header_ahead_of_a_global_header_are_refused() {
         let archive = raw_tar(&[
@@ -2680,21 +2683,28 @@ mod tests {
             ),
             ("d/f", b'0', b"data", ""),
         ]);
-        let (_, sys) = sys_with(&archive);
+        let ours = format!(
+            "/tmp/a.tar: refusing to extract: a pax header ahead of the archive's global header \
+             declares GNU sparse records{UNSPARSE}"
+        );
+        let the_crates = "/tmp/a.tar: refusing to extract: reading tar member: pax global \
+                          extensions entry found between";
         for strip in [0, 1] {
-            let err = Extracted::from_path("/tmp/a.tar")
-                .to("/opt")
-                .strip_components(strip)
-                .check(&sys)
+            let (fake, sys) = sys_with(&archive);
+            let err = rustible_sdk::testing::ctx(sys)
+                .step(
+                    "extract",
+                    Extracted::from_path("/tmp/a.tar")
+                        .to("/opt")
+                        .strip_components(strip),
+                )
                 .unwrap_err()
                 .chain();
             assert!(
-                err.contains(&format!(
-                    "a pax header ahead of the archive's global header declares GNU sparse \
-                     records{UNSPARSE}"
-                )),
+                err.contains(&ours) || err.contains(the_crates),
                 "strip {strip}: {err}"
             );
+            assert_eq!(sys_read_dir(&fake), Vec::<PathBuf>::new(), "strip {strip}");
         }
     }
 
