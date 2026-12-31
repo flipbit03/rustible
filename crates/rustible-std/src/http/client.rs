@@ -32,7 +32,7 @@ use rustible_sdk::mask;
 use rustible_sdk::prelude::*;
 use ureq::http::{self, HeaderName, HeaderValue, Method};
 
-use super::transport::{CheckedConnector, idle_cap};
+use super::transport::{connector, idle_cap};
 use super::validate_url;
 
 /// The most redirects a request follows before it fails.
@@ -41,11 +41,9 @@ pub const MAX_REDIRECTS: usize = 10;
 /// The agent every request goes through, built once: an `Agent` carries its
 /// connection pool and its lazily built rustls configuration, so building
 /// one per request would re-parse the bundled root store each time. Its
-/// connections are ureq's own, wrapped in
-/// [`Checked`](super::transport::Checked).
+/// connections are ureq's own, wrapped as [`super::transport`] describes.
 fn agent() -> &'static ureq::Agent {
     use ureq::unversioned::resolver::DefaultResolver;
-    use ureq::unversioned::transport::{Connector, DefaultConnector};
 
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
@@ -60,11 +58,7 @@ fn agent() -> &'static ureq::Agent {
             .allow_non_standard_methods(true)
             .user_agent(concat!("rustible/", env!("CARGO_PKG_VERSION")))
             .build();
-        ureq::Agent::with_parts(
-            config,
-            DefaultConnector::new().chain(CheckedConnector),
-            DefaultResolver::default(),
-        )
+        ureq::Agent::with_parts(config, connector(), DefaultResolver::default())
     })
 }
 

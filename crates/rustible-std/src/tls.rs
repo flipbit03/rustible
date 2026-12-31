@@ -50,6 +50,10 @@ use std::sync::Arc;
 /// `rustible_std::http`, so the two cannot drift apart on which crypto they
 /// speak; a third-party collection with an agent of its own should call it
 /// too rather than naming a provider of its own.
+// rustls deprecates `ring`'s provider since 0.23.48, for having no
+// post-quantum key exchange, and ureq 3.6 needs that version. It works as it
+// did, and `ring` is still the choice the module docs explain.
+#[allow(deprecated)]
 pub fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
