@@ -34,6 +34,9 @@ fn printed(out: &Output) -> String {
 }
 
 /// A formatted workspace with no dependency, and these files on top.
+///
+/// Its `rustfmt.toml` is empty, which is rustfmt's default style: with none,
+/// rustfmt reads the one in the developer's own config directory.
 fn workspace(dir: &Path, files: &[(&str, &str)]) {
     let own = [
         ("rustible.toml", ""),
@@ -41,6 +44,7 @@ fn workspace(dir: &Path, files: &[(&str, &str)]) {
             "Cargo.toml",
             "[package]\nname = \"infra\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
         ),
+        ("rustfmt.toml", ""),
         ("src/lib.rs", FORMATTED),
     ];
     for (rel, content) in own.iter().chain(files) {
@@ -232,6 +236,8 @@ fn a_playbook_gets_the_workspaces_style_and_edition() {
 #[test]
 fn what_init_and_playbook_create_write_is_formatted() {
     let tmp = tempfile::tempdir().unwrap();
+    // As in `workspace`: the default style, not the developer's own.
+    fs::write(tmp.path().join("rustfmt.toml"), "").unwrap();
     for args in [
         &["init"][..],
         &["playbook", "create", "playbooks/web/site.rs"],
