@@ -208,6 +208,7 @@ against:
 |---|---|
 | `Lint: fmt, clippy, docs` | the code is well-formed and documented |
 | `Test (T1): unit & fake (Linux)` | T1: everything a plain `cargo test` runs, chiefly pure functions and ops against the `Fake` |
+| `Test (T1): unit & fake (Linux, newest dependencies)` | a new workspace, which has no lockfile, builds, and T1 passes, with the newest version of every dependency. Red can be a dependency's release rather than the change: `[NEWEST-DEPS]` in `docs/plan/DECISIONS.md` says what to do |
 | `Build: MSRV 1.95` | the floor stays 1.95 |
 | `Build: example workspace` | `examples/workspace`, which the cargo workspace never compiles |
 | `Test (T1): rust-analyzer (example workspace)` | what rust-analyzer shows for `template!`, which it expands without naming the call's file: the errors the build reports, and no others |

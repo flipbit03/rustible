@@ -113,6 +113,61 @@ jobs:
 
       - run: cargo test --workspace
 
+  # A new workspace has no lockfile, so it gets the newest version of every
+  # dependency. Every other job builds from the committed lockfiles; this one
+  # builds and tests with what a new workspace gets. It can go red because of
+  # someone else's release, with nothing wrong in the pull request:
+  # `[NEWEST-DEPS]` in docs/plan/DECISIONS.md says what to do then.
+  newest-dependencies:
+    name: "Test (T1): unit & fake (Linux, newest dependencies)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # clippy, as in the job above, for `rustible-build`'s test.
+      - name: Install Rust toolchain
+        id: toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      # It holds no lockfile, so it never decides a version: a dependency that
+      # has moved since it was saved is downloaded and rebuilt. Keyed by the
+      # committed lockfiles, not the updated ones: some dependency has a new
+      # release most days, and each would save another copy of this cache and
+      # push the other jobs' out of the repository's quota.
+      - name: Cache cargo registry & build
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            examples/workspace/target
+          key: ci-newest-cargo-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ci-newest-cargo-${{ steps.toolchain.outputs.cachekey }}-
+
+      # Its output is the list of what differs from the committed lockfile.
+      # `allow`: these crates declare a `rust-version`, and cargo would hold
+      # their dependencies to it. A user's workspace declares none, so its
+      # dependencies are held only to the Rust it is built with.
+      - name: Update every dependency (lists what differs from Cargo.lock)
+        run: cargo update
+        env:
+          CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: allow
+
+      # `examples/workspace` has the manifest `rustible init` writes, which a
+      # test in the next step holds it to. Without its lockfile, cargo
+      # resolves it as it does a new workspace.
+      - name: Build a new workspace (no lockfile)
+        run: |
+          rm examples/workspace/Cargo.lock
+          cargo build --manifest-path examples/workspace/Cargo.toml
+
+      # Several releases can break us at once, and `cargo test` stops at the
+      # first test binary that fails.
+      - run: cargo test --workspace --no-fail-fast
+
   msrv:
     name: "Build: MSRV 1.95"
     runs-on: ubuntu-latest
