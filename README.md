@@ -78,7 +78,7 @@ Targets need nothing installed. A playbook arrives on the target machine as one 
 ## Install
 
 ```sh
-cargo install rustible-cli
+cargo install rustible-cli --locked
 ```
 
 On the machine you run `rustible` from (the controller) you need:

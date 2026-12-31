@@ -2147,6 +2147,30 @@ mod tests {
         assert_no_secret(&e);
     }
 
+    /// A header value outside ASCII, plain or secret, reaches the server as
+    /// its UTF-8 bytes, and the secret one is masked where the server echoes
+    /// it.
+    #[test]
+    fn a_non_ascii_header_value_arrives_as_its_utf_8_bytes() {
+        const NAME: &str = "Zoë's café ☕";
+        const SECRET: &str = "n0t-a-réal-ключ";
+        let echo = vec![("X-Echo", String::new())];
+        let s = serve(vec![("/echo", 422, echo, vec![])]);
+        let op = Request::get(s.url("/echo"))
+            .header("X-Name", NAME)
+            .header_secret("X-API-Key", &Secret::new(SECRET));
+        let (r, sink) = step(false, op);
+        // The server reads its headers as UTF-8 and marks what is not, so
+        // equal text is equal bytes.
+        let seen = &s.seen()[0];
+        assert_eq!(seen.header("x-name"), Some(NAME));
+        assert_eq!(seen.header("x-api-key"), Some(SECRET));
+        for text in [r.unwrap_err().chain(), failure_note(&sink)] {
+            assert!(text.contains(&format!("x-name: {NAME}")), "{text}");
+            assert!(text.contains("x-api-key: <secret>"), "{text}");
+        }
+    }
+
     /// The end-to-end half of `client::follow_redirect`'s tests: a redirect
     /// to another origin (another port on the same host) arrives without
     /// the key and the bearer, and with the plain headers; a redirect within

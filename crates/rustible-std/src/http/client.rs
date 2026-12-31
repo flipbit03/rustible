@@ -139,11 +139,15 @@ impl HeaderSpec {
     /// The header as `ureq` sends it, or why it cannot be sent. An op calls
     /// this from `check` too, so a malformed header is refused before the
     /// wire; a message never quotes a secret value.
+    ///
+    /// The value goes out as its UTF-8 bytes. `HeaderValue::from_bytes`
+    /// refuses only control characters; `from_str` refuses non-ASCII text
+    /// too, since `http` 1.6.
     pub(crate) fn to_wire(&self) -> std::result::Result<(HeaderName, HeaderValue), String> {
         let name = HeaderName::from_bytes(self.name.as_bytes())
             .map_err(|_| format!("`{}` is not a valid header name", self.name))?;
         let value = match &self.value {
-            Field::Plain(v) => HeaderValue::from_str(v).map_err(|_| {
+            Field::Plain(v) => HeaderValue::from_bytes(v.as_bytes()).map_err(|_| {
                 format!(
                     "the value of header `{}` is not a valid header value (a line break, or a control character)",
                     self.name
@@ -151,7 +155,7 @@ impl HeaderSpec {
             })?,
             Field::Secret(s) => {
                 let text = secret_text(&self.name, s).map_err(|e| e.to_string())?;
-                let mut v = HeaderValue::from_str(text).map_err(|_| {
+                let mut v = HeaderValue::from_bytes(text.as_bytes()).map_err(|_| {
                     format!(
                         "the secret for header `{}` is not a valid header value (a line break, or a control character)",
                         self.name
@@ -1382,6 +1386,40 @@ mod tests {
         assert!(h("authorization", Field::Plain("Bearer x".into())).is_credential());
         assert!(h("Cookie", Field::Plain("a=b".into())).is_credential());
         assert!(!h("Accept", Field::Plain("*/*".into())).is_credential());
+    }
+
+    /// Text outside ASCII is a header value like any other, sent as its
+    /// UTF-8 bytes; a line break or a control character is still refused,
+    /// next to such text too.
+    #[test]
+    fn a_header_value_is_its_utf_8_bytes_and_holds_no_control_character() {
+        let wire = |value: Field| {
+            let name = "X-Name".into();
+            HeaderSpec { name, value }.to_wire().map(|(_, v)| v)
+        };
+        // Each is registered with the process's masker: none may be text that
+        // another test shows.
+        for text in ["clé-n0t-réal", "☕ n0t-réal", "n0t\tréal"] {
+            let plain = wire(Field::Plain(text.into())).unwrap();
+            assert_eq!(plain.as_bytes(), text.as_bytes());
+            let secret = wire(Field::Secret(Secret::new(text))).unwrap();
+            assert_eq!(secret.as_bytes(), text.as_bytes());
+            assert!(secret.is_sensitive());
+        }
+        for text in ["a\nb", "clé\r\nX-Other: 1", "a\0b", "é\x1b", "\x7f"] {
+            assert_eq!(
+                wire(Field::Plain(text.into())).unwrap_err(),
+                "the value of header `X-Name` is not a valid header value \
+                 (a line break, or a control character)",
+                "{text:?}"
+            );
+            assert_eq!(
+                wire(Field::Secret(Secret::new(text))).unwrap_err(),
+                "the secret for header `X-Name` is not a valid header value \
+                 (a line break, or a control character)",
+                "{text:?}"
+            );
+        }
     }
 
     #[test]
