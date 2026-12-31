@@ -60,6 +60,11 @@ jobs:
 
       - run: cargo fmt --all --check
 
+      # `cargo fmt` skips playbooks even in their own workspace; the command
+      # that formats them is ours.
+      - name: Format, example workspace
+        run: cargo run -p rustible-cli -- --workspace examples/workspace fmt --check
+
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
       # Every member's library and binaries as a playbook links them: without
@@ -95,11 +100,12 @@ jobs:
       - uses: actions/checkout@v5
 
       # clippy: `rustible-build`'s own test runs it on generated playbooks.
+      # rustfmt: the tests of `rustible fmt` run it.
       - name: Install Rust toolchain
         id: toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
 
       - name: Cache cargo registry & build
         uses: actions/cache@v5
@@ -207,12 +213,12 @@ jobs:
 
       # Nothing but Rust is installed here; the runner's own clang serves
       # `cargo test`, as a developer's would. `cargo test` never fetches zig.
-      # clippy, as on Linux, for `rustible-build`'s test.
+      # clippy and rustfmt, as on Linux, for the tests that run them.
       - name: Install Rust toolchain
         id: toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
 
       - name: Cache cargo registry & build
         uses: actions/cache@v5

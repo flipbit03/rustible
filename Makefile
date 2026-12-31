@@ -18,8 +18,11 @@ default: check
 # What CI runs, in the order that fails soonest.
 check: fmt clippy test doc example
 
+# The second line is the example workspace's playbooks, which `cargo fmt`
+# skips. Without `--check`, the same command formats them.
 fmt:
 	$(CARGO) fmt --all --check
+	$(CARGO) run -p rustible-cli -- --workspace examples/workspace fmt --check
 
 # The second line is every member as a playbook links it: no dev-dependency,
 # so the `testing` feature off and the test API compiled out. The third is the
