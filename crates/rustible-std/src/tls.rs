@@ -26,8 +26,16 @@
 //! [`http::Request::send`](crate::http::Request::send), which already uses
 //! this provider and adds the redirect, secret and size policy of
 //! `rustible_std::http`; that is what `rustible-github` does. A collection
-//! that needs its own `ureq` agent anyway makes one call, when the agent is
-//! built. There is nothing to do per request.
+//! that needs its own `ureq` agent anyway depends on ureq without its default
+//! features, which since 3.6.0 bring in `aws-lc-rs`, a bundled C library,
+//! instead of `ring`:
+//!
+//! ```toml
+//! ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+//! ```
+//!
+//! and makes one call, when the agent is built. There is nothing to do per
+//! request.
 //!
 //! ```no_run
 //! use rustible_std::tls;
@@ -50,6 +58,10 @@ use std::sync::Arc;
 /// `rustible_std::http`, so the two cannot drift apart on which crypto they
 /// speak; a third-party collection with an agent of its own should call it
 /// too rather than naming a provider of its own.
+// rustls deprecates `ring`'s provider since 0.23.48, for having no
+// post-quantum key exchange, and ureq 3.6 needs that version. It works as it
+// did, and `ring` is still the choice the module docs explain.
+#[allow(deprecated)]
 pub fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }

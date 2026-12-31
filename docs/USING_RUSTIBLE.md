@@ -221,6 +221,9 @@ rustible playbook run <playbook> --check    # then without --check
   ```
 - **A release can raise the minimum Rust version.** If cargo says a crate
   requires a newer rustc, run `rustup update`.
+- **A release can need a newer version of a dependency than your workspace
+  allows.** Cargo then says `failed to select a version for` that crate: lift
+  the pin or cap on it in your `Cargo.toml` and run `cargo update`.
 
 A workspace made with `--path-deps` follows the checkout, so there is nothing
 to `cargo add`: pull the checkout, reinstall the CLI from it, and refresh, then
