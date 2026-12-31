@@ -1716,6 +1716,31 @@ mod tests {
         assert_eq!(arrived.header("accept"), Some("*/*"));
     }
 
+    /// A failed download quotes no body, but a refused redirect quotes the
+    /// server's `Location`: one that carries the URL's credentials as they
+    /// were sent, the base64 of the pair, shows none of it in the event.
+    #[test]
+    fn a_basic_pair_echoed_in_a_refused_redirect_is_masked() {
+        // As written and percent-decoded; which is sent is up to `ureq`.
+        let encoded = [&b"bob:p%40ss%3Aw0rd"[..], b"bob:p@ss:w0rd"].map(client::base64);
+        for pair in &encoded {
+            let to = format!("ftp://mirror.example/?auth={pair}");
+            let (base, _) = serve(vec![("/away", 302, vec![("Location", to)], vec![])]);
+            let url = format!("{base}/away").replace("http://", "http://bob:p%40ss%3Aw0rd@");
+            let sink = Arc::new(Collect::default());
+            let fake = Arc::new(Fake::new().with_dir("/opt"));
+            let mut ctx = rustible_sdk::testing::ctx(System::fake(fake, sink.clone()));
+            let op = Download::get(url).to("/opt/x");
+            ctx.step("download", op).unwrap_err();
+            let events = serde_json::to_string(&sink.events()).unwrap();
+            assert!(
+                events.contains("redirect refused: `ftp://mirror.example/?auth=<secret>`"),
+                "{events}"
+            );
+            assert!(!encoded.iter().any(|e| events.contains(e)), "{events}");
+        }
+    }
+
     #[test]
     fn force_redownloads_and_backs_up() {
         let (base, _) = hello_server();

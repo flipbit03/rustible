@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use rustible_sdk::mask;
 use rustible_sdk::prelude::*;
 use rustible_std::http;
 use rustible_std::ssh::authorized_keys::{PublicKey, parse_line};
@@ -162,7 +163,9 @@ impl UserKeys {
 ///
 /// A refusal quotes at most [`QUOTED_LINE_BYTES`] of the line or the options
 /// field, on one line: the body has no size limit, and a captive portal's
-/// one-line page can be megabytes.
+/// one-line page can be megabytes. The run's secrets are masked in it, those
+/// the cut falls on included: a mirror can answer with the credentials it
+/// was sent.
 pub fn parse_keys_body(login: &str, body: &str) -> Result<Vec<PublicKey>> {
     let mut keys = Vec::new();
     for (i, line) in body.lines().enumerate() {
@@ -177,7 +180,7 @@ pub fn parse_keys_body(login: &str, body: &str) -> Result<Vec<PublicKey>> {
                          options field ({}); the `.keys` endpoint serves bare keys, so \
                          this response did not come from GitHub unaltered and is refused",
                         i + 1,
-                        http::one_line(options, QUOTED_LINE_BYTES)
+                        quoted(options)
                     );
                 }
                 k.comment = None;
@@ -186,11 +189,23 @@ pub fn parse_keys_body(login: &str, body: &str) -> Result<Vec<PublicKey>> {
             None => bail!(
                 "line {} of GitHub user `{login}`'s keys is not a public key: {}",
                 i + 1,
-                http::one_line(line, QUOTED_LINE_BYTES)
+                quoted(line)
             ),
         }
     }
     Ok(keys)
+}
+
+/// `text` as a refusal quotes it. Masked before it is cut and put on one
+/// line, as the masker no longer recognises a secret after either; only the
+/// start that is quoted is masked, however long `text` is.
+fn quoted(text: &str) -> String {
+    let (start, cut) = mask::apply_prefix(QUOTED_LINE_BYTES, |_| text);
+    let mut line = http::one_line(&start, QUOTED_LINE_BYTES);
+    if cut && !line.ends_with("...") {
+        line.push_str("...");
+    }
+    line
 }
 
 /// What [`UserKeys`]'s `check` decided: send `GET <url>`. It holds no keys,
@@ -467,6 +482,49 @@ pub(crate) mod tests {
             .unwrap_err()
             .chain();
         assert!(e.ends_with("is not a public key: not\\u{1b}a key"), "{e}");
+    }
+
+    // ---- Fake backend, loopback network ----
+
+    /// `deploy:n0t-a-real-token-for-the-mirror`, as `ureq` sends it.
+    const PAIR: &str = "ZGVwbG95Om4wdC1hLXJlYWwtdG9rZW4tZm9yLXRoZS1taXJyb3I=";
+
+    /// How a lookup fails when the `.base_url` it sends those credentials to
+    /// answers with `line`: the error the playbook holds, and the events.
+    fn refusal_by_a_mirror(line: &str) -> [String; 2] {
+        use crate::fetch::tests::{ok, serve};
+        let (base, heads) = serve(vec![("/flipbit03.keys", ok(line))]);
+        let at = "http://deploy:n0t-a-real-token-for-the-mirror@";
+        let (sys, sink) = sys();
+        let mut ctx = rustible_sdk::testing::ctx(sys);
+        let op = UserKeys::of("flipbit03").base_url(base.replace("http://", at));
+        let held = ctx.step("Fetch keys", op).unwrap_err().chain();
+        let sent = heads.lock().unwrap()[0].clone();
+        assert!(sent.contains(&format!("Basic {PAIR}")), "{sent}");
+        [held, format!("{:?}", sink.events())]
+    }
+
+    /// A mirror that answers with the request it was sent, on one line: the
+    /// credentials across the cut are masked before it, not cut in two.
+    #[test]
+    fn credentials_across_the_cut_of_a_quoted_line_are_masked() {
+        let before = "x".repeat(QUOTED_LINE_BYTES - 20);
+        for text in refusal_by_a_mirror(&format!("{before} {PAIR} host: mirror")) {
+            assert!(!text.contains(&PAIR[..4]), "{text}");
+            let quoted = format!("is not a public key: {before} <secret>...");
+            assert!(text.contains(&quoted), "{text}");
+        }
+    }
+
+    /// The same, in the options field of a line that does hold a key.
+    #[test]
+    fn credentials_across_the_cut_of_a_quoted_options_field_are_masked() {
+        let before = format!("command={}", "x".repeat(QUOTED_LINE_BYTES - 28));
+        for text in refusal_by_a_mirror(&format!("{before},{PAIR},no-pty {ED1}\n")) {
+            assert!(!text.contains(&PAIR[..4]), "{text}");
+            let quoted = format!("options field ({before},<secret>...)");
+            assert!(text.contains(&quoted), "{text}");
+        }
     }
 
     // ---- Fake backend, canned network ----
