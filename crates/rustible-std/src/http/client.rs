@@ -50,24 +50,34 @@ fn agent() -> &'static ureq::Agent {
             ureq::tls::TlsConfig::builder()
                 .unversioned_rustls_crypto_provider(crate::tls::provider())
                 .build(),
+            ureq::Proxy::try_from_env(),
         )
     })
 }
 
-/// [`agent`] with its TLS settings given, which a test uses to reach a
-/// server whose certificate nothing trusts.
-fn agent_with(tls: ureq::tls::TlsConfig) -> ureq::Agent {
+/// [`agent`] with its TLS settings and its proxy given, which a test uses to
+/// reach a server whose certificate nothing trusts, or to go through a proxy
+/// without setting one for the whole process.
+///
+/// The proxy's credentials are registered with the run's masker, as a URL's
+/// are: `ureq` forwards an `http://` request to the proxy, so the answer an
+/// error quotes can be the proxy's own, which can name what it was sent.
+fn agent_with(tls: ureq::tls::TlsConfig, proxy: Option<ureq::Proxy>) -> ureq::Agent {
     use ureq::unversioned::resolver::DefaultResolver;
     use ureq::unversioned::transport::{Connector, DefaultConnector};
 
     let config = ureq::Agent::config_builder()
         .tls_config(tls)
+        .proxy(proxy)
         .http_status_as_error(false)
         // `send` follows redirects itself; see the module docs.
         .max_redirects(0)
         .allow_non_standard_methods(true)
         .user_agent(concat!("rustible/", env!("CARGO_PKG_VERSION")))
         .build();
+    if let Some(proxy) = config.proxy() {
+        register_userinfo(&proxy.uri().to_string());
+    }
     ureq::Agent::with_parts(
         config,
         DefaultConnector::new().chain(CheckedConnector),
@@ -893,7 +903,7 @@ mod tests {
     use std::io::Write;
     use std::net::TcpListener;
 
-    use super::super::test_server::serve_tls_record;
+    use super::super::test_server::{serve, serve_tls_record};
     use super::*;
 
     /// A `GET` of `url` as [`Download`](super::super::Download) sends it,
@@ -905,6 +915,7 @@ mod tests {
                 .unversioned_rustls_crypto_provider(crate::tls::provider())
                 .disable_verification(true)
                 .build(),
+            None,
         );
         let resp = send_with(
             &agent,
@@ -1005,6 +1016,49 @@ mod tests {
                 format!("GET {url}: timeout: {phase}")
             );
             assert!(started.elapsed() < Duration::from_secs(5), "{scheme}");
+        }
+    }
+
+    /// A proxy that answers with the request it was sent, its own
+    /// credentials included, does not put them into the error that quotes
+    /// it: the header is masked as `ureq` sent it, however they are spelled.
+    #[test]
+    fn a_proxys_credentials_are_masked_as_they_are_sent() {
+        let masked = |text: &str| mask::apply_prefix(1000, |_| text).0;
+        for (scheme, userinfo) in [
+            ("http://", "ann:n0t-the-proxys"),
+            ("http://", "ann:n0t%40the%3Aproxys%25"),
+            ("http://", "n0t-the-proxys-t0ken"),
+            // `ureq` takes a proxy without a scheme for an `http://` one.
+            ("", "ann:n0t-the-proxys-either"),
+        ] {
+            let echo = vec![("X-Echo", String::new())];
+            let server = serve(vec![("http://web.example/", 407, echo, vec![])]);
+            let at = server.url("").replace("http://", "");
+            let proxy = ureq::Proxy::new(&format!("{scheme}{userinfo}@{at}")).unwrap();
+            let agent = agent_with(ureq::tls::TlsConfig::default(), Some(proxy));
+            let answer = send_with(
+                &agent,
+                Outgoing {
+                    method: Method::GET,
+                    url: "http://web.example/".to_string(),
+                    headers: vec![],
+                    body: None,
+                    follow: true,
+                    timeout: Timeout::Total(Duration::from_secs(10)),
+                },
+            );
+            let seen = server.seen();
+            let sent = seen[0].header("proxy-authorization").expect("credentials");
+            assert_eq!(masked(sent), "Basic <secret>", "{userinfo}: {sent}");
+            // Before 3.6.1, `ureq` asks the proxy for a tunnel (`CONNECT`)
+            // and says only the status it answered with.
+            let quoted = match answer {
+                Ok(resp) => resp.snippet(1000),
+                Err(e) => e.to_string(),
+            };
+            let pair = sent.strip_prefix("Basic ").unwrap();
+            assert!(!quoted.contains(pair), "{userinfo}: {quoted}");
         }
     }
 
