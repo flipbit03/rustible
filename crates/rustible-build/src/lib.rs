@@ -360,11 +360,13 @@ pub fn render(found: &[Discovered]) -> String {
     code + &registry
 }
 
-/// A valid, collision-free module identifier for a playbook name, in what
-/// rustc's `non_snake_case` lint calls snake case: the name's ASCII letters
-/// and digits, lowercase, with one `_` for whatever stands between them. A
-/// short hash of the exact name is appended, so `a-b` and `a_b`, `a/b` and
-/// `a_b`, or `Web` and `web` never share a module.
+/// A valid module identifier for a playbook name, in what rustc's
+/// `non_snake_case` lint calls snake case: the name's ASCII letters and
+/// digits, lowercase, with one `_` for whatever stands between them. A short
+/// hash of the exact name is appended, to tell apart names that differ only
+/// in case or in what stands between the words: `Web` and `web`, or `a-b` and
+/// `a/b`. Two such names with the same hash are very unlikely, and fail the
+/// build, which then defines one module twice.
 pub fn module_ident(name: &str) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in name.bytes() {
@@ -483,8 +485,16 @@ mod tests {
     }
 
     #[test]
-    fn module_idents_are_valid_and_collision_free() {
-        for n in ["a-b", "a_b", "a/b", "my playbook", "deploy@prod", "x.y"] {
+    fn module_idents_are_ascii_and_tell_separators_apart() {
+        for n in [
+            "a-b",
+            "a_b",
+            "a/b",
+            "my playbook",
+            "deploy@prod",
+            "x.y",
+            "café/Ünïcode",
+        ] {
             let id = module_ident(n);
             assert!(
                 id.starts_with("__pb_")
