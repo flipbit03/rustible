@@ -97,6 +97,9 @@
 //!   a secret body or a `user:pass@` in the URL is attached, and so is a
 //!   `307`/`308` that would resend a secret body to another origin. The
 //!   error names both URLs, masked.
+//! - When the host changes, a `Host` header is dropped, so the new server is
+//!   asked for its own site. When only the scheme or the port changes, it is
+//!   kept.
 //!
 //! Values given as a [`Secret`](rustible_sdk::prelude::Secret): a diff
 //! names no secret header or credential, and shows a secret body

@@ -112,8 +112,9 @@ type Predicate = Arc<dyn Fn(&Response) -> bool + Send + Sync>;
 /// **Redirects** are followed for `GET` and `HEAD` and not for anything
 /// else (Ansible's `safe`); [`Request::follow_redirects`] changes that. At
 /// most ten hops; credentials are dropped when one leaves the scheme, host
-/// and port; and a redirect from `https://` to `http://` with a credential
-/// attached is refused. The [module docs](super) have the method rules.
+/// and port, and a `Host` header when one leaves the host; and a redirect
+/// from `https://` to `http://` with a credential attached is refused. The
+/// [module docs](super) have the method rules.
 ///
 /// **Limits.** [`Request::timeout`] bounds the whole exchange, redirects
 /// and body included, 30 seconds by default as in Ansible. The response
@@ -2173,6 +2174,32 @@ mod tests {
         assert_eq!(kept.path, "/ok");
         assert_eq!(kept.header("x-api-key"), Some(KEY));
         assert!(kept.header("authorization").is_some());
+    }
+
+    /// A `Host` header is for the host it was set for: a server on another
+    /// host, reached by a redirect, is asked for its own, and one on the
+    /// same host, on another port here, for the one that was set.
+    #[test]
+    fn a_redirect_to_another_host_arrives_with_its_own_host_header() {
+        let target = serve(vec![("/x", 200, vec![], vec![])]);
+        let same = target.url("/x");
+        let other = same.replace("127.0.0.1", "localhost");
+        let first = serve(vec![
+            ("/other", 302, vec![("Location", other.clone())], vec![]),
+            ("/same", 302, vec![("Location", same)], vec![]),
+        ]);
+        for path in ["/other", "/same"] {
+            let op = Request::get(first.url(path)).header("Host", "site.example");
+            assert_eq!(op.send().unwrap().status, 200);
+        }
+        for sent in first.seen() {
+            assert_eq!(sent.header("host"), Some("site.example"));
+        }
+        let own = other.strip_prefix("http://").unwrap();
+        let own = own.strip_suffix("/x").unwrap();
+        let arrived = target.seen();
+        assert_eq!(arrived[0].header("host"), Some(own));
+        assert_eq!(arrived[1].header("host"), Some("site.example"));
     }
 
     #[test]
