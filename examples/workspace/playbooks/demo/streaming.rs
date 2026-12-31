@@ -16,7 +16,11 @@ struct Vars {
 #[rustible::playbook(hosts = "vagrant", vars = Vars)]
 fn main(ctx: &mut Ctx, vars: Vars) -> Result<()> {
     let path = ctx.local_file(&vars.file)?;
-    let sum = ctx.sys().cmd("sha256sum").arg(path.to_string_lossy()).run()?;
+    let sum = ctx
+        .sys()
+        .cmd("sha256sum")
+        .arg(path.to_string_lossy())
+        .run()?;
     ctx.log(format!(
         "{} arrived at {} sha256 {}",
         vars.file,
@@ -35,8 +39,20 @@ fn main(ctx: &mut Ctx, vars: Vars) -> Result<()> {
         sum.stdout_str().split_whitespace().next().unwrap_or("")
     ));
     let run_dir = path.parent().and_then(|p| p.parent()).unwrap_or(&path);
-    let ls = ctx.sys().cmd("find").arg(run_dir.to_string_lossy()).arg("-type").arg("f").run()?;
-    ctx.log(format!("files under the run's temp dir: {}", ls.stdout_str().split_whitespace().collect::<Vec<_>>().join(" ")));
+    let ls = ctx
+        .sys()
+        .cmd("find")
+        .arg(run_dir.to_string_lossy())
+        .arg("-type")
+        .arg("f")
+        .run()?;
+    ctx.log(format!(
+        "files under the run's temp dir: {}",
+        ls.stdout_str()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    ));
 
     ctx.fetch("/etc/hostname", "out/")?;
     Ok(())

@@ -12,7 +12,10 @@ use rustible_std::{archive, file, shell};
 #[rustible::playbook(hosts = "mac")]
 fn main(ctx: &mut Ctx) -> Result<()> {
     let f = ctx.facts();
-    ensure!(!f.is_root, "run this one unescalated; it escalates per step");
+    ensure!(
+        !f.is_root,
+        "run this one unescalated; it escalates per step"
+    );
 
     // The helper: a second copy of this binary, started by sudo as root.
     let mut root = ctx.as_root();

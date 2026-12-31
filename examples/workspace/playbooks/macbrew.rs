@@ -39,7 +39,8 @@ use rustible_std::{archive, brew, file, shell, user};
 
 /// A key nobody holds, which the lookup step revokes so it reads and changes
 /// nothing.
-const NO_ONE_S_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIrustibleNoOne rustible-never-installed";
+const NO_ONE_S_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIrustibleNoOne rustible-never-installed";
 
 /// The version the copied keg is filed under. Any directory in a rack is a
 /// version to Homebrew; this one cannot be mistaken for a real release.
@@ -84,7 +85,14 @@ fn main(ctx: &mut Ctx, vars: Vars) -> Result<()> {
     );
     ctx.log(format!(
         "{} is {:?} {} on {:?}, {} cpus, {} MB, pm {:?}, init {:?}",
-        f.hostname, f.distro, f.distro_version, f.arch, f.cpus, f.memory_mb, f.package_managers, f.init
+        f.hostname,
+        f.distro,
+        f.distro_version,
+        f.arch,
+        f.cpus,
+        f.memory_mb,
+        f.package_managers,
+        f.init
     ));
 
     // The login account by name: it is in Open Directory and not in the
@@ -220,7 +228,9 @@ fn large_file_as_root(ctx: &mut Ctx) -> Result<()> {
                 .cmd("cmp")
                 .args([large.clone(), format!("{dest}/tree/large")])
                 .run()
-                .with_context(|| format!("the member extracted from {tarball} is not the 50 MiB file"))?;
+                .with_context(|| {
+                    format!("the member extracted from {tarball} is not the 50 MiB file")
+                })?;
             // The tree and its one member, and nothing staged beside them.
             let tree = PathBuf::from(format!("{dest}/tree"));
             let left = (root.sys().read_dir(&dest)?, root.sys().read_dir(&tree)?);
@@ -315,8 +325,15 @@ fn rack(ctx: &Ctx, package: &str) -> Result<Option<PathBuf>> {
     let bin = Path::new(brew_bin(ctx)?);
     let up2 = |p: &Path| p.parent().and_then(Path::parent).map(Path::to_path_buf);
     let mut cellars = vec![];
-    if ctx.sys().stat(bin)?.is_some_and(|s| s.kind == FileKind::Symlink) {
-        let target = bin.parent().unwrap_or(Path::new("/")).join(ctx.sys().read_link(bin)?);
+    if ctx
+        .sys()
+        .stat(bin)?
+        .is_some_and(|s| s.kind == FileKind::Symlink)
+    {
+        let target = bin
+            .parent()
+            .unwrap_or(Path::new("/"))
+            .join(ctx.sys().read_link(bin)?);
         let mut resolved = PathBuf::new();
         for c in target.components() {
             match c {

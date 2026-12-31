@@ -12,5 +12,8 @@ use rustible::prelude::*;
 
 #[rustible::playbook(hosts = "vagrant", ssh_user = "rustible-login", escalate = true)]
 fn main(ctx: &mut Ctx) -> Result<()> {
-    bail!("launched as `{}` with escalate = true, but `rustible-login` has no sudo: the launch should have been refused", ctx.facts().user)
+    bail!(
+        "launched as `{}` with escalate = true, but `rustible-login` has no sudo: the launch should have been refused",
+        ctx.facts().user
+    )
 }
