@@ -52,13 +52,17 @@ const PLAYBOOKS: &[(&str, &str)] = &[
     ),
     // One that repeats an entry of the generated `allow`.
     ("quiet.rs", "#![allow(dead_code)]\nfn main() {}\n"),
-    // One whose name is not snake case.
+    // Two whose names are not snake case, which is no mistake.
     ("Mail-Server.rs", "fn main() {}\n"),
-    // One with a lint of its own, and another in a helper only it loads.
+    ("_draft.rs", "fn main() {}\n"),
+    // One with two lints of its own, and another in a helper only it loads.
     (
         "planted.rs",
         "mod planted_helper;\n\
-         fn main() { println!(\"{} {}\", empty(&[]), planted_helper::empty(&[])); }\n\
+         fn main() {\n\
+             let BadName = empty(&[]);\n\
+             println!(\"{} {}\", BadName, planted_helper::empty(&[]));\n\
+         }\n\
          fn empty(v: &[u8]) -> bool { v.len() == 0 }\n",
     ),
 ];
@@ -118,6 +122,7 @@ fn clippy_reports_a_playbooks_own_lints_and_no_others() {
     let planted = [
         ("clippy::len_zero", "playbooks/planted.rs"),
         ("clippy::len_zero", "playbooks/planted_helper.rs"),
+        ("non_snake_case", "playbooks/planted.rs"),
     ]
     .map(|(lint, file)| (lint.to_string(), file.to_string()));
     assert_eq!(reported, BTreeSet::from(planted));

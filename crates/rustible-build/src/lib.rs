@@ -336,17 +336,18 @@ pub fn render(found: &[Discovered]) -> String {
         let ident = module_ident(&d.name);
         // An attribute on a `mod` line covers the whole playbook and every
         // helper file it loads, so this allows only what our own generated
-        // code causes, never `clippy::all`, which hid every clippy lint in
-        // a playbook:
-        // - `non_snake_case`: `ident` keeps a capital from the path;
+        // code causes. Never `clippy::all` or `non_snake_case`, which hide
+        // the author's own mistakes; `module_ident` is what keeps `ident`
+        // in snake case.
         // - `dead_code`: playbooks that share a `mod helpers;` each compile
         //   it, and each would warn about what only another one uses;
         // - `clippy::duplicate_mod`: the same shared file, loaded twice;
         // - `clippy::duplicated_attributes`: a playbook's own
         //   `#![allow(dead_code)]` repeats this line's.
-        // `tests/clippy.rs` fails without any one of them, or with `clippy::all`.
+        // `tests/clippy.rs` fails without any one of these, and with either
+        // of those two.
         code.push_str(&format!(
-            "#[allow(non_snake_case, dead_code, clippy::duplicate_mod, clippy::duplicated_attributes)]\n\
+            "#[allow(dead_code, clippy::duplicate_mod, clippy::duplicated_attributes)]\n\
              #[path = {:?}]\npub mod {ident};\n",
             d.path.display()
         ));
@@ -359,20 +360,25 @@ pub fn render(found: &[Discovered]) -> String {
     code + &registry
 }
 
-/// A valid, collision-free module identifier for a playbook name: every
-/// non-identifier character becomes `_`, and a short hash of the exact name
-/// is appended so `a-b` and `a_b`, or `a/b` and `a_b`, never share a module.
+/// A valid, collision-free module identifier for a playbook name, in what
+/// rustc's `non_snake_case` lint calls snake case: the name's ASCII letters
+/// and digits, lowercase, with one `_` for whatever stands between them. A
+/// short hash of the exact name is appended, so `a-b` and `a_b`, `a/b` and
+/// `a_b`, or `Web` and `web` never share a module.
 pub fn module_ident(name: &str) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in name.bytes() {
         h ^= b as u64;
         h = h.wrapping_mul(0x100000001b3);
     }
-    let sanitized: String = name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+    // The lint rejects a capital, and a `__` anywhere but at the start.
+    let mut words: Vec<String> = name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_lowercase)
         .collect();
-    format!("__pb_{sanitized}_{:06x}", h & 0xff_ffff)
+    words.push(format!("{:06x}", h & 0xff_ffff));
+    format!("__pb_{}", words.join("_"))
 }
 
 #[cfg(test)]
@@ -488,6 +494,22 @@ mod tests {
         }
         assert_ne!(module_ident("a-b"), module_ident("a_b"));
         assert_ne!(module_ident("a/b"), module_ident("a_b"));
+    }
+
+    #[test]
+    fn module_idents_are_snake_case_and_tell_case_apart() {
+        let same_but_for_case = ["web/site", "Web/Site", "web/Site", "WEB/SITE"].map(module_ident);
+        for id in &same_but_for_case {
+            assert!(id.starts_with("__pb_web_site_"), "{id}");
+        }
+        let distinct: std::collections::BTreeSet<_> = same_but_for_case.iter().collect();
+        assert_eq!(distinct.len(), same_but_for_case.len(), "{distinct:?}");
+
+        // A `__` past the start is not snake case to rustc either.
+        for n in ["_draft", "a--b", "a/_b", "x_", "日本"] {
+            let id = module_ident(n);
+            assert!(!id.trim_start_matches('_').contains("__"), "{n}: {id}");
+        }
     }
 
     #[test]
