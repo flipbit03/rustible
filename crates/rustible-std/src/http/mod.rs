@@ -99,7 +99,7 @@
 //!   error names both URLs, masked.
 //! - When the host changes, a `Host` header is dropped, so the new server is
 //!   asked for its own site. When only the scheme or the port changes, it is
-//!   kept.
+//!   kept, unless it was given with `header_secret`.
 //!
 //! Values given as a [`Secret`](rustible_sdk::prelude::Secret): a diff
 //! names no secret header or credential, and shows a secret body

@@ -21,8 +21,8 @@
 //!   and `Authorization`, `Proxy-Authorization` and `Cookie` however they
 //!   were given;
 //! - when the host changes, a `Host` header is dropped, so the new server is
-//!   asked for its own site; another scheme or port keeps it. `ureq-proto`
-//!   0.7 does the same, comparing the host alone;
+//!   asked for its own site; another scheme or port keeps it, unless it was
+//!   given as a [`Secret`]. `ureq-proto` 0.7.3 compares the host alone too;
 //! - an `https://` to `http://` redirect is refused while any credential is
 //!   attached, and so is a `307`/`308` that would resend a secret body to
 //!   another origin.
@@ -140,9 +140,10 @@ impl HeaderSpec {
     /// this from `check` too, so a malformed header is refused before the
     /// wire; a message never quotes a secret value.
     ///
-    /// The value goes out as its UTF-8 bytes. `HeaderValue::from_bytes`
-    /// refuses only control characters; `from_str` refuses non-ASCII text
-    /// too, since `http` 1.6.
+    /// The value goes out as its UTF-8 bytes, except that `ureq` refuses a
+    /// non-ASCII `Authorization` or `Host` when it sends the request.
+    /// `HeaderValue::from_bytes` refuses only control characters; `from_str`
+    /// refuses non-ASCII text too, since `http` 1.6.
     pub(crate) fn to_wire(&self) -> std::result::Result<(HeaderName, HeaderValue), String> {
         let name = HeaderName::from_bytes(self.name.as_bytes())
             .map_err(|_| format!("`{}` is not a valid header name", self.name))?;
