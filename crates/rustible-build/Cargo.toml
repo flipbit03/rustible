@@ -15,4 +15,5 @@ syn = { version = "2", features = ["full"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 
 [dev-dependencies]
+serde_json.workspace = true
 tempfile.workspace = true

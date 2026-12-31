@@ -22,10 +22,12 @@ fmt:
 	$(CARGO) fmt --all --check
 
 # The second line is every member as a playbook links it: no dev-dependency,
-# so the `testing` feature off and the test API compiled out.
+# so the `testing` feature off and the test API compiled out. The third is the
+# example workspace's playbooks, which are outside the cargo workspace.
 clippy:
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
 	$(CARGO) clippy --workspace -- -D warnings
+	$(CARGO) clippy --manifest-path examples/workspace/Cargo.toml --all-targets -- -D warnings
 
 # T1, in-process: everything a plain `cargo test` runs with nothing installed,
 # chiefly pure functions and ops against the `Fake`. The T2 tests skip
