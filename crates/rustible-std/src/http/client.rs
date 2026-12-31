@@ -20,6 +20,9 @@
 //!   headers given as a [`Secret`], the `.bearer`/`.basic_auth` credentials,
 //!   and `Authorization`, `Proxy-Authorization` and `Cookie` however they
 //!   were given;
+//! - when the host changes, a `Host` header is dropped, so the new server is
+//!   asked for its own site; another scheme or port keeps it, unless it was
+//!   given as a [`Secret`]. `ureq-proto` 0.7.3 compares the host alone too;
 //! - an `https://` to `http://` redirect is refused while any credential is
 //!   attached, and so is a `307`/`308` that would resend a secret body to
 //!   another origin.
@@ -137,9 +140,10 @@ impl HeaderSpec {
     /// this from `check` too, so a malformed header is refused before the
     /// wire; a message never quotes a secret value.
     ///
-    /// The value goes out as its UTF-8 bytes. `HeaderValue::from_bytes`
-    /// refuses only control characters; `from_str` refuses non-ASCII text
-    /// too, since `http` 1.6.
+    /// The value goes out as its UTF-8 bytes, except that `ureq` refuses a
+    /// non-ASCII `Authorization` or `Host` when it sends the request.
+    /// `HeaderValue::from_bytes` refuses only control characters; `from_str`
+    /// refuses non-ASCII text too, since `http` 1.6.
     pub(crate) fn to_wire(&self) -> std::result::Result<(HeaderName, HeaderValue), String> {
         let name = HeaderName::from_bytes(self.name.as_bytes())
             .map_err(|_| format!("`{}` is not a valid header name", self.name))?;
@@ -505,8 +509,15 @@ pub(crate) fn follow_redirect(
         return Err(why);
     }
     let mut headers = headers.to_vec();
-    if Origin::of(url).map_err(err)? != Origin::of(&next).map_err(err)? {
+    let (from, to) = (
+        Origin::of(url).map_err(err)?,
+        Origin::of(&next).map_err(err)?,
+    );
+    if from != to {
         headers.retain(|h| !h.is_credential());
+    }
+    if from.host != to.host {
+        headers.retain(|h| !h.name.eq_ignore_ascii_case("host"));
     }
     if !keep_body {
         headers.retain(|h| !h.name.eq_ignore_ascii_case("content-type"));
@@ -1252,6 +1263,47 @@ mod tests {
             .unwrap();
         assert_eq!(next.url, "http://a/y");
         assert_eq!(next.headers.len(), 6);
+    }
+
+    /// A `Host` header names a site of the host it was set for: another
+    /// host is not asked for it, and the same one still is, on another
+    /// scheme or port too.
+    #[test]
+    fn a_redirect_to_another_host_drops_the_host_header() {
+        let plain = |name: &str, value: &str| HeaderSpec {
+            name: name.into(),
+            value: Field::Plain(value.into()),
+        };
+        let given = [plain("hOsT", "site.example"), plain("Accept", "*/*")];
+        let go = |from: &str, headers: &[HeaderSpec], status: u16, location: &str| {
+            follow_redirect(&Method::GET, from, headers, false, status, location)
+                .unwrap()
+                .unwrap()
+        };
+        for (location, kept) in [
+            ("http://b/y", false),
+            ("//b/y", false),
+            ("https://b/y", false),
+            ("http://sub.a/y", false),
+            ("/y", true),
+            ("http://A/y", true),
+            ("https://a/y", true),
+            ("http://a:81/y", true),
+        ] {
+            for status in [302, 307] {
+                let next = go("http://a/x", &given, status, location);
+                let want: &[&str] = if kept {
+                    &["hOsT", "Accept"]
+                } else {
+                    &["Accept"]
+                };
+                assert_eq!(names(&next), want, "{status} {location}");
+            }
+        }
+        // Dropped, it stays dropped, back on the first host too.
+        let there = go("http://a/x", &given, 302, "http://b/y");
+        let back = go(&there.url, &there.headers, 302, "http://a/z");
+        assert_eq!(names(&back), ["Accept"]);
     }
 
     #[test]

@@ -239,9 +239,9 @@ impl Digests {
 /// status but `200 OK` fails the step naming the status and the URL, a
 /// `204` or a `206` included. Redirects are followed, up to ten, and a
 /// header given with [`Download::header_secret`] is dropped when one leaves
-/// the scheme, host and port it was meant for (the [module docs](super)
-/// have the policy). A URL's `user:pass@` is masked in every message and
-/// diff.
+/// the scheme, host and port it was meant for, and a `Host` header when one
+/// leaves the host (the [module docs](super) have the policy). A URL's
+/// `user:pass@` is masked in every message and diff.
 /// `check` never opens the connection: a dry run reports what would be
 /// fetched and why, and a step that would change has no output there
 /// (vision 12).
