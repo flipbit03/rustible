@@ -212,7 +212,7 @@ against:
 | `Test (T1): unit & fake (Linux, newest dependencies)` | a new workspace, which has no lockfile, builds, and T1 passes, with the newest version of every dependency. Red can be a dependency's release rather than the change: `[NEWEST-DEPS]` in `docs/plan/DECISIONS.md` says what to do |
 | `Build: MSRV 1.95` | the floor stays 1.95 |
 | `Build: example workspace` | `examples/workspace`, which the cargo workspace never compiles |
-| `Build: cross-compile (example workspace)` | `rustible playbook build`, and that playbooks build for every target from a Linux machine with only Rust installed, macOS included |
+| `Build: cross-compile (example workspace)` | `rustible playbook build`, and that playbooks build for every target from Linux, macOS included |
 | `Test (T1): rust-analyzer (example workspace)` | what rust-analyzer shows for `template!`, which it expands without naming the call's file: the errors the build reports, and no others |
 | `Test (T1): unit & fake (macOS)` | T1 on macOS: the `#[cfg(target_os = "macos")]` tests, and the launch scripts under bash 3.2 and the BSD tools |
 | `Test (T3): macOS runner (local connection)` | T3 on the runner itself, over a local connection: `hello` once (facts), `mac` twice (escalated), and `macbrew` installing twice and then removing twice (as the login user) |

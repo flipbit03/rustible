@@ -2,6 +2,8 @@
 //! command line, and stop there. The build is `playbook run`'s own
 //! (`Cargo::build`); only where the targets come from differs.
 
+use std::path::Path;
+
 use anyhow::Result;
 use clap::builder::PossibleValuesParser;
 use clap::{ArgGroup, Args};
@@ -38,8 +40,12 @@ pub struct BuildArgs {
 pub fn selection(ws: &Workspace, args: &BuildArgs) -> Result<Option<String>> {
     let dir = ws.playbooks_dir();
     let Some(playbook) = &args.playbook else {
-        if !dir.is_dir() || rustible_build::scan(&dir)?.is_empty() {
-            return Err(usage(format!("no playbooks under {}", dir.display())));
+        // A build that goes ahead warns of each symlink by itself, from the
+        // workspace's build script. One refused here never gets that far.
+        let mut refusal = format!("no playbooks under {}", dir.display());
+        let ignored = |p: &Path| refusal += &format!("\n  ignoring symlink {}", p.display());
+        if !dir.is_dir() || rustible_build::scan_with(&dir, ignored)?.is_empty() {
+            return Err(usage(refusal));
         }
         return Ok(None);
     };

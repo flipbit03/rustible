@@ -135,6 +135,15 @@ pub fn discover() {
     }
 }
 
+/// How a build script reports a symlink it passes over: cargo reads the
+/// directive on its stdout and shows the author a warning.
+fn warn_through_cargo(symlink: &Path) {
+    println!(
+        "cargo:warning=ignoring symlink {} under playbooks/",
+        symlink.display()
+    );
+}
+
 fn discover_inner() -> Result<(), DiscoverError> {
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
@@ -151,14 +160,14 @@ fn discover_inner() -> Result<(), DiscoverError> {
         // Selected mode touches only the one file: a sibling with a syntax
         // error cannot block the run, and saving a sibling does not rebuild.
         Some(name) => {
-            let d = select_one(&dir, name)?;
+            let d = select_one_with(&dir, name, &mut warn_through_cargo)?;
             println!("cargo:rerun-if-changed={}", d.path.display());
             vec![d]
         }
         None => {
             println!("cargo:rerun-if-changed=playbooks");
             if dir.is_dir() {
-                scan(&dir)?
+                scan_with(&dir, warn_through_cargo)?
             } else {
                 println!(
                     "cargo:warning=no `playbooks/` directory in {}; zero playbooks registered",
@@ -177,11 +186,19 @@ fn discover_inner() -> Result<(), DiscoverError> {
 /// Resolve one playbook by name without parsing its siblings. An unknown
 /// name lists the `.rs` files that exist (by name, unparsed).
 pub fn select_one(dir: &Path, name: &str) -> Result<Discovered, DiscoverError> {
+    select_one_with(dir, name, &mut |_| {})
+}
+
+fn select_one_with(
+    dir: &Path,
+    name: &str,
+    on_symlink: &mut dyn FnMut(&Path),
+) -> Result<Discovered, DiscoverError> {
     let path = dir.join(format!("{name}.rs"));
     if !path.is_file() {
         let mut files = Vec::new();
         if dir.is_dir() {
-            walk(dir, &mut files)?;
+            walk(dir, &mut files, on_symlink)?;
         }
         files.sort();
         let available = files.iter().map(|p| name_of(dir, p)).collect();
@@ -236,9 +253,20 @@ fn parse_one(path: &Path) -> Result<Vec<String>, DiscoverError> {
 }
 
 /// Walk `dir` recursively and return every playbook file, sorted by name.
+/// A symlink is passed over in silence; [`scan_with`] reports each one.
 pub fn scan(dir: &Path) -> Result<Vec<Discovered>, DiscoverError> {
+    scan_with(dir, |_| {})
+}
+
+/// [`scan`], calling `on_symlink` with the path of each symlink it passes
+/// over. Reporting it is the caller's: a build script talks to cargo on its
+/// stdout, and any other program has its own use for that.
+pub fn scan_with(
+    dir: &Path,
+    mut on_symlink: impl FnMut(&Path),
+) -> Result<Vec<Discovered>, DiscoverError> {
     let mut files = Vec::new();
-    walk(dir, &mut files)?;
+    walk(dir, &mut files, &mut on_symlink)?;
     files.sort();
     let mut found = Vec::new();
     for path in files {
@@ -255,7 +283,11 @@ pub fn scan(dir: &Path) -> Result<Vec<Discovered>, DiscoverError> {
     Ok(found)
 }
 
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), DiscoverError> {
+fn walk(
+    dir: &Path,
+    out: &mut Vec<PathBuf>,
+    on_symlink: &mut dyn FnMut(&Path),
+) -> Result<(), DiscoverError> {
     let entries = std::fs::read_dir(dir).map_err(|e| DiscoverError::Io(dir.to_path_buf(), e))?;
     for entry in entries {
         let entry = entry.map_err(|e| DiscoverError::Io(dir.to_path_buf(), e))?;
@@ -265,14 +297,11 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), DiscoverError> {
         let meta =
             std::fs::symlink_metadata(&path).map_err(|e| DiscoverError::Io(path.clone(), e))?;
         if meta.file_type().is_symlink() {
-            println!(
-                "cargo:warning=ignoring symlink {} under playbooks/",
-                path.display()
-            );
+            on_symlink(&path);
             continue;
         }
         if meta.is_dir() {
-            walk(&path, out)?;
+            walk(&path, out, on_symlink)?;
         } else if path.extension().is_some_and(|x| x == "rs") {
             out.push(path);
         }
@@ -545,7 +574,43 @@ mod tests {
     fn symlinked_directories_are_skipped_not_followed() {
         let t = tree(&[("a.rs", PB)]);
         std::os::unix::fs::symlink(t.path(), t.path().join("loop")).unwrap();
-        let found = scan(t.path()).unwrap();
+        let mut skipped = Vec::new();
+        let found = scan_with(t.path(), |p| skipped.push(p.to_path_buf())).unwrap();
         assert_eq!(found.len(), 1);
+        assert_eq!(skipped, [t.path().join("loop")]);
+    }
+
+    /// A build script reports a symlink as the directive cargo shows, and on
+    /// stdout, the only place cargo reads one. `discover` takes its input from
+    /// the environment and prints, so this runs itself again, as the script.
+    #[cfg(unix)]
+    #[test]
+    fn a_build_script_tells_cargo_of_a_symlink() {
+        const ROOT: &str = "RUSTIBLE_BUILD_TEST_ROOT";
+        if std::env::var_os(ROOT).is_some() {
+            return discover();
+        }
+        let t = tree(&[("playbooks/a.rs", PB)]);
+        let link = t.path().join("playbooks/linked.rs");
+        std::os::unix::fs::symlink(t.path().join("playbooks/a.rs"), &link).unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--nocapture"])
+            .arg("tests::a_build_script_tells_cargo_of_a_symlink")
+            .env(ROOT, t.path())
+            .env("CARGO_MANIFEST_DIR", t.path())
+            .env("OUT_DIR", t.path())
+            .env_remove("RUSTIBLE_PLAYBOOK")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let warning = format!(
+            "cargo:warning=ignoring symlink {} under playbooks/",
+            link.display()
+        );
+        assert_eq!(
+            stdout.lines().filter(|l| *l == warning).count(),
+            1,
+            "{stdout}"
+        );
     }
 }

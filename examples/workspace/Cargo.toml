@@ -15,9 +15,9 @@ path = "src/main.rs"
 [lib]
 path = "src/lib.rs"
 
-# Enabled only by `rustible playbook run` together with RUSTIBLE_PLAYBOOK, so
-# a selected build gets its own build-script output directory and never
-# clobbers the editor's registry. Nothing may depend on it. (vision doc 9)
+# Enabled only by the `rustible` CLI, together with RUSTIBLE_PLAYBOOK, so a
+# selected build gets its own build-script output directory and never clobbers
+# the editor's registry. Nothing may depend on it. (vision doc 9)
 [features]
 selected = []
 

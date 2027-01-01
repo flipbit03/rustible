@@ -26,14 +26,19 @@ const STUBS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/playbook_buil
 
 /// A temporary directory holding a workspace, a home and the stubs' log.
 struct Bench {
-    tmp: tempfile::TempDir,
+    _tmp: tempfile::TempDir,
+    /// Its path with no symlink in it, which macOS's has: a program started
+    /// in it is told this one.
+    root: PathBuf,
 }
 
 impl Bench {
     /// A workspace with these files under `playbooks/`, and no others.
     fn new(playbooks: &[(&str, &str)]) -> Bench {
+        let tmp = tempfile::tempdir().unwrap();
         let b = Bench {
-            tmp: tempfile::tempdir().unwrap(),
+            root: tmp.path().canonicalize().unwrap(),
+            _tmp: tmp,
         };
         fs::create_dir_all(b.path("ws")).unwrap();
         fs::create_dir_all(b.path("home")).unwrap();
@@ -47,7 +52,7 @@ impl Bench {
     }
 
     fn path(&self, rel: &str) -> PathBuf {
-        self.tmp.path().join(rel)
+        self.root.join(rel)
     }
 
     /// `rustible` on a machine with no zig, its home empty.
@@ -85,6 +90,17 @@ impl Bench {
             .filter(|l| l.starts_with(prefix))
             .map(Into::into)
             .collect()
+    }
+
+    /// The one `cargo build` that ran, which was given this workspace's
+    /// manifest.
+    #[track_caller]
+    fn cargo_build(&self) -> String {
+        let ran = self.ran("cargo build");
+        assert_eq!(ran.len(), 1, "{ran:?}");
+        let manifest = format!("--manifest-path {}", self.path("ws/Cargo.toml").display());
+        assert!(ran[0].contains(&manifest), "no {manifest} in: {ran:?}");
+        ran.into_iter().next().unwrap()
     }
 
     fn dist(&self, triple: &str) -> String {
@@ -217,19 +233,19 @@ fn a_named_build_prints_only_the_paths() {
         // Not this one's problem.
         ("broken.rs", "fn main() {"),
     ]);
-    let args = ["playbook", "build", "site.rs", "--target", LINUX_ARM];
-    let args = [&args[..], &["--target", LINUX, "--target", LINUX_ARM]].concat();
+    // Not in alphabetical order, which is not the order to print them in.
+    let args = ["playbook", "build", "site.rs", "--target", LINUX];
+    let args = [&args[..], &["--target", LINUX_ARM, "--target", LINUX]].concat();
     let cwd = b.path("ws/playbooks/web");
     let out = b.with_zig(&cwd, &args).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    assert_eq!(stdout(&out), b.dist(LINUX_ARM) + &b.dist(LINUX));
+    assert_eq!(stdout(&out), b.dist(LINUX) + &b.dist(LINUX_ARM));
     for noise in ["noise from rustup", "noise from a proc macro"] {
         assert!(stderr(&out).contains(noise), "{}", stderr(&out));
     }
 
     // Each target once, and that playbook alone.
-    let cargo = b.ran("cargo build");
-    assert_eq!(cargo.len(), 1, "{cargo:?}");
+    let cargo = b.cargo_build();
     for (arg, times) in [
         ("--profile dist", 1),
         ("--features selected", 1),
@@ -237,7 +253,7 @@ fn a_named_build_prints_only_the_paths() {
         (LINUX, 1),
         (LINUX_ARM, 1),
     ] {
-        assert_eq!(cargo[0].matches(arg).count(), times, "{arg}: {cargo:?}");
+        assert_eq!(cargo.matches(arg).count(), times, "{arg}: {cargo}");
     }
     assert_eq!(
         b.ran("rustup target add"),
@@ -249,16 +265,56 @@ fn a_named_build_prints_only_the_paths() {
 fn all_builds_every_playbook_at_once_and_prints_nothing() {
     let b = Bench::new(&[("site.rs", PLAYBOOK), ("web/other.rs", PLAYBOOK)]);
     let args = ["--workspace", "ws", "playbook", "build"];
-    let args = [&args[..], &["--all", "--target", LINUX]].concat();
-    let out = b.with_zig(b.tmp.path(), &args).output().unwrap();
+    let args = [
+        &args[..],
+        &["--all", "--target", LINUX, "--target", LINUX_ARM],
+    ]
+    .concat();
+    let out = b.with_zig(&b.root, &args).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(stdout(&out), "");
 
-    let cargo = b.ran("cargo build");
-    assert_eq!(cargo.len(), 1, "{cargo:?}");
-    assert!(cargo[0].contains("--profile dist"), "{cargo:?}");
-    assert!(!cargo[0].contains("selected"), "{cargo:?}");
-    assert!(!cargo[0].contains("RUSTIBLE_PLAYBOOK"), "{cargo:?}");
+    let cargo = b.cargo_build();
+    for arg in ["--profile dist", LINUX, LINUX_ARM] {
+        assert!(cargo.contains(arg), "no {arg} in: {cargo}");
+    }
+    assert!(!cargo.contains("selected"), "{cargo}");
+    assert!(!cargo.contains("RUSTIBLE_PLAYBOOK"), "{cargo}");
+}
+
+/// Discovery passes over a symlink and says so, but never on stdout. Where
+/// `--all` goes on to build, the workspace's build script says it, which the
+/// stand-in cargo does not run; where it is refused, the refusal does.
+#[test]
+fn a_symlink_under_playbooks_never_reaches_stdout() {
+    use std::os::unix::fs::symlink;
+
+    let b = Bench::new(&[("site.rs", PLAYBOOK)]);
+    let link = b.path("ws/playbooks/linked.rs");
+    symlink(b.path("ws/playbooks/site.rs"), &link).unwrap();
+    let ignoring = format!("ignoring symlink {}", link.display());
+
+    let args = ["playbook", "list"];
+    let list = b.rustible(&b.path("ws"), &args).output().unwrap();
+    assert_eq!(list.status.code(), Some(0), "{}", stderr(&list));
+    assert_eq!(stdout(&list), "site  playbooks/site.rs\n");
+    assert_eq!(
+        stderr(&list),
+        format!("warning: {ignoring} under playbooks/\n")
+    );
+
+    let args = ["playbook", "build", "--all", "--target", LINUX];
+    let all = b.with_zig(&b.path("ws"), &args).output().unwrap();
+    assert_eq!(all.status.code(), Some(0), "{}", stderr(&all));
+    assert_eq!(stdout(&all), "");
+    assert!(!stderr(&all).contains("symlink"), "{}", stderr(&all));
+
+    // Only the link is left.
+    fs::remove_file(b.path("ran")).unwrap();
+    fs::remove_file(b.path("ws/playbooks/site.rs")).unwrap();
+    let all = b.build(&["--all", "--target", LINUX]);
+    b.assert_refused(&all, 3, &["no playbooks under", &ignoring]);
+    assert_eq!(stderr(&all).matches("symlink").count(), 1);
 }
 
 #[test]

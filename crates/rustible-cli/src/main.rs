@@ -384,7 +384,10 @@ fn list(ws: &Workspace) -> Result<u8> {
         eprintln!("no playbooks/ directory in {}", ws.root.display());
         return Ok(0);
     }
-    let found = rustible_build::scan(&dir).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let found = rustible_build::scan_with(&dir, |p| {
+        eprintln!("warning: ignoring symlink {} under playbooks/", p.display());
+    })
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
     if found.is_empty() {
         eprintln!(
             "no playbooks under {} (create one with `rustible playbook create playbooks/<name>.rs`)",
