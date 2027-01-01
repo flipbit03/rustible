@@ -117,6 +117,8 @@ uploads, runs, and renders progress (section 5.2). `--check` is a dry run,
 and vars with the source of each; **`rustible inventory check`** validates
 `hosts.kdl`, and the inventory's vars against every playbook.
 
+**`rustible fmt`** formats the whole workspace, playbooks included, which plain `cargo fmt` does not reach; `--check` only reports. Commands that act on the whole workspace, `rustible init` and `rustible fmt`, take no noun.
+
 **Verb order (decided 2026-09-07): noun first, then verb.** `rustible playbook
 run`, `rustible playbook create`, `rustible inventory show`, `rustible
 inventory check`. The subject comes first, like `gh pr create`; the earlier

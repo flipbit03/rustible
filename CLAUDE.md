@@ -235,7 +235,7 @@ you want when changing Rustible itself — build the CLI from the tree and point
 a workspace at it by path:
 
 ```sh
-cargo install --path crates/rustible-cli
+cargo install --path crates/rustible-cli --locked
 rustible init --path-deps /path/to/rustible /path/to/workspace
 ```
 
@@ -251,8 +251,10 @@ which is these, in the order that fails soonest:
 
 ```sh
 cargo fmt --all --check
+cargo run -p rustible-cli -- --workspace examples/workspace fmt --check   # playbooks, which cargo fmt skips
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace -- -D warnings                      # the test API compiled out
+cargo clippy --manifest-path examples/workspace/Cargo.toml --all-targets -- -D warnings
 cargo test --workspace
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --lib --all-features
 cargo build --manifest-path examples/workspace/Cargo.toml
@@ -262,6 +264,8 @@ RUSTIBLE_RUST_ANALYZER=1 cargo test -p rustible-macros --test rust_analyzer   # 
 
 `make vm-test` is absent from that list only because it needs vagrant and a
 minute of your time. CI runs it on both architectures; see "The machine tier".
+The newest-dependencies job is absent because its result depends on what was
+released that day, not only on your change.
 
 `#![deny(missing_docs)]` is on in every library crate, so a new public item
 without documentation does not compile.
@@ -399,10 +403,12 @@ OS process. The CLI's tests in `crates/rustible-cli/tests/` spawn the built
 `rustible` binary and `rustible-macros`' trybuild UI tests run the compiler,
 and both are T1 because they need nothing beyond `cargo`. The T2 tests in
 `crates/rustible-std/tests/` are compiled by the same `cargo test` and skip
-themselves, without `RUSTIBLE_INTEGRATION=1`. One T1 test needs a rustup
-component besides the compiler: `rustible-macros`' rust-analyzer test, which
-skips itself without `RUSTIBLE_RUST_ANALYZER=1` and runs in its own CI job
-(`make rust-analyzer`). What T1 cannot see:
+themselves, without `RUSTIBLE_INTEGRATION=1`. Some T1 tests also need a rustup
+component besides the compiler. `rustible-build`'s clippy test and the CLI's
+`rustible fmt` tests need clippy and rustfmt, and fail without them.
+`rustible-macros`' rust-analyzer test skips itself without
+`RUSTIBLE_RUST_ANALYZER=1` and runs in its own CI job (`make rust-analyzer`).
+What T1 cannot see:
 
 - **What a tool really does.** The `Fake` models what we believe `useradd`,
   `apt-get`, `systemctl` or `chown` does; that `chown` clears setuid showed
