@@ -1,0 +1,8 @@
+#!/bin/sh
+# A stand-in for zig, for tests/playbook_build.rs: its version, and the two
+# lines cargo-zigbuild looks for in what `zig cc -v` prints.
+echo "zig $*" >> "$STUB_LOG"
+case "$1" in
+version) echo 0.15.2 ;;
+*) printf '#include <...> search starts here:\nEnd of search list.\n' >&2 ;;
+esac

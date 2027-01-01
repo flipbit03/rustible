@@ -248,6 +248,7 @@ rustible init [DIR]                     # create a workspace
 rustible playbook list                  # what this workspace holds
 rustible playbook create playbooks/x.rs # scaffold one
 rustible playbook run <PLAYBOOK>        # build, ship, run
+rustible playbook build <PLAYBOOK>      # build for each --target, and stop: no host
 rustible inventory show <HOST>          # one host, fully resolved
 rustible inventory check                # the inventory, and every playbook's vars
 rustible toolchain install              # fetch zig now, not at the first run
@@ -265,6 +266,14 @@ so the name form is safer from a script.
 ⚠️ Plain `cargo fmt` skips `playbooks/` without saying so. Use `rustible fmt`,
 and in CI `rustible fmt --check`, which changes nothing and exits 1 if a file is
 unformatted. Both follow your `rustfmt.toml`.
+
+In CI, `rustible playbook build --all --target <TRIPLE>` checks that every
+playbook builds for the machines you manage, with no host and no secrets.
+Repeat `--target` for each kind of machine; `--help` lists them. With a
+playbook instead of `--all`, it prints the path of the binary `playbook run`
+would ship, one per target. ⚠️ Every build for a target, `playbook run`'s too,
+replaces that same file: copy it before the next one, and never ship what
+`--all` leaves there, which holds every playbook.
 
 Useful flags on `playbook run`:
 

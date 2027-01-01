@@ -1,5 +1,5 @@
 //! The `rustible` command (vision doc section 3): `init`, `playbook
-//! run|list|create`, `inventory show|check`, `toolchain install`, `fmt`.
+//! run|build|list|create`, `inventory show|check`, `toolchain install`, `fmt`.
 //! Noun first, then verb, except what is about the workspace as a whole. The
 //! orchestrator pipeline is `run.rs`; the inventory is the library half
 //! (`rustible_cli::inventory`).
@@ -16,6 +16,7 @@ mod create;
 mod describe;
 mod fmt;
 mod init;
+mod playbook_build;
 mod render;
 mod run;
 mod toolchain;
@@ -77,7 +78,7 @@ struct Cli {
 enum Cmd {
     /// Create a Rustible workspace in a directory.
     Init(init::InitArgs),
-    /// Run, list, or scaffold playbooks.
+    /// Run, build, list, or scaffold playbooks.
     Playbook {
         #[command(subcommand)]
         cmd: PlaybookCmd,
@@ -124,6 +125,21 @@ enum PlaybookCmd {
     /// Build a playbook for its hosts, ship it, run it, and render the
     /// result.
     Run(run::RunArgs),
+    /// Build a playbook, or all of them, for named targets, with no host
+    /// involved.
+    ///
+    /// It reads neither the inventory nor any secret, so CI can check that
+    /// playbooks still build for the machines they run on.
+    ///
+    /// A named playbook gives the binary `playbook run` ships, and prints its
+    /// path, one line per `--target`, in that order. `--all` prints nothing:
+    /// it gives one binary holding every playbook, which is a check, not
+    /// something to ship.
+    ///
+    /// Every build for a target writes the same file,
+    /// `target/<TRIPLE>/dist/<bin>`, whichever playbook it is for, and so does
+    /// `playbook run`. To keep a binary, copy it before the next one.
+    Build(playbook_build::BuildArgs),
     /// The playbooks under `playbooks/`, by name.
     List,
     /// Scaffold a playbook file.
@@ -181,13 +197,14 @@ fn dispatch_as_tool() -> Option<Result<()>> {
 /// Whether zig should be provisioned for this invocation, decided before the
 /// runtime starts and before anything expensive.
 ///
-/// Only the subcommands that build need a zig: `playbook run` and `inventory
-/// check` (it builds every playbook to check their vars). `init`, `playbook list`,
-/// `inventory show` and `fmt` must never cause a 51 MB download. And neither must a
-/// typo: an invocation `dispatch` is about to refuse for a stray
-/// `--inventory`, or one that names a file that is not there, is answered
-/// with that refusal and nothing else. The checks here mirror the cheap
-/// early failures in `dispatch`; the real errors still come from there.
+/// Only the subcommands that build need a zig: `playbook run`, `playbook
+/// build` and `inventory check` (it builds every playbook to check their
+/// vars). `init`, `playbook list`, `inventory show` and `fmt` must never cause
+/// a 51 MB download. And neither must a typo: an invocation `dispatch` is
+/// about to refuse for a stray `--inventory`, or one that names a file that
+/// is not there, is answered with that refusal and nothing else. The checks
+/// here mirror the cheap early failures in `dispatch`; the real errors still
+/// come from there.
 ///
 /// This is also what keeps the unit tests off the network: they run the
 /// real binary with a missing inventory and a misplaced flag, and neither
@@ -208,6 +225,9 @@ fn needs_zig(cli: &Cli) -> bool {
         Cmd::Playbook {
             cmd: PlaybookCmd::Run(_),
         } => inventory_exists(cli.inventory.as_ref()),
+        Cmd::Playbook {
+            cmd: PlaybookCmd::Build(args),
+        } => cli.inventory.is_none() && playbook_build::selection(&workspace, args).is_ok(),
         Cmd::Inventory {
             cmd: InventoryCmd::Check { file },
         } => inventory_exists(file.as_ref().or(cli.inventory.as_ref())),
@@ -315,6 +335,11 @@ async fn dispatch(cli: Cli) -> Result<u8> {
                 let file = inventory_override.unwrap_or_else(|| ws.inventory_path());
                 let inv = load_or_exit(&file);
                 run::run(&ws, &inv, args).await
+            }
+            PlaybookCmd::Build(args) => {
+                reject_inventory(&inventory_override, "playbook build")?;
+                let ws = Workspace::discover(ws).map_err(|e| usage(format!("{e:#}")))?;
+                playbook_build::run(&ws, args).await
             }
             PlaybookCmd::List => {
                 reject_inventory(&inventory_override, "playbook list")?;
@@ -732,6 +757,49 @@ mod tests {
             "--file",
             inv
         ])));
+    }
+
+    /// `playbook build` is refused for more than a missing file, and every
+    /// refusal it can make without compiling comes before zig.
+    #[test]
+    fn playbook_build_provisions_only_for_playbooks_it_can_build() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().to_str().unwrap();
+        std::fs::create_dir(tmp.path().join("playbooks")).unwrap();
+        let write = |rel: &str, text: &str| std::fs::write(tmp.path().join(rel), text).unwrap();
+        let build = |args: &[&str]| {
+            let mut all = vec!["--workspace", ws, "playbook", "build"];
+            all.extend(args);
+            all.extend(["--target", "x86_64-unknown-linux-musl"]);
+            needs_zig(&cli(&all))
+        };
+        let playbook = "#[rustible::playbook(hosts = \"a\")]\nfn main() {}\n";
+
+        write("playbooks/site.rs", playbook);
+        assert!(!build(&["site"]), "no rustible.toml");
+        assert!(!build(&["--all"]), "no rustible.toml");
+
+        write("rustible.toml", "");
+        assert!(build(&["site"]));
+        assert!(build(&["--all"]));
+        assert!(!build(&["nope"]), "no such playbook");
+        assert!(!build(&["site", "--inventory", "hosts.kdl"]));
+        assert!(!build(&["--all", "--inventory", "hosts.kdl"]));
+
+        // A helper beside it, which is not a playbook.
+        write("playbooks/helpers.rs", "pub fn f() {}\n");
+        assert!(!build(&["helpers"]));
+        assert!(build(&["--all"]));
+
+        // One that does not parse stops `--all` and itself, and no other.
+        write("playbooks/broken.rs", "fn main() {");
+        assert!(!build(&["broken"]));
+        assert!(!build(&["--all"]));
+        assert!(build(&["site"]));
+
+        std::fs::remove_file(tmp.path().join("playbooks/broken.rs")).unwrap();
+        std::fs::remove_file(tmp.path().join("playbooks/site.rs")).unwrap();
+        assert!(!build(&["--all"]), "only a helper is left");
     }
 
     /// With no `--inventory`, `playbook run` needs a workspace to find the

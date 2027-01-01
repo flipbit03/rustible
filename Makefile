@@ -8,7 +8,7 @@ VAGRANT ?= vagrant
 VAGRANT_DIR := dev/vagrant
 
 .PHONY: default check fmt clippy test doc example integration rust-analyzer \
-        vm-up vm-up-x86 vm-up-arm vm-test vm-halt vm-destroy vm-status \
+        cross-build vm-up vm-up-x86 vm-up-arm vm-test vm-halt vm-destroy vm-status \
         vm-ssh vm-orphans
 
 default: check
@@ -57,6 +57,13 @@ integration:
 # component add rust-analyzer`), or RUST_ANALYZER=<path to one>.
 rust-analyzer:
 	RUSTIBLE_RUST_ANALYZER=1 $(CARGO) test -p rustible-macros --test rust_analyzer
+
+# Every playbook of the example workspace, for every target Rustible builds
+# for. Fetches zig and the Rust targets this machine lacks; takes minutes.
+cross-build:
+	$(CARGO) run -p rustible-cli -- --workspace examples/workspace playbook build --all \
+		--target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl \
+		--target aarch64-apple-darwin --target x86_64-apple-darwin
 
 ## ------------------------------------------- the machine tier, T3: Linux VMs
 

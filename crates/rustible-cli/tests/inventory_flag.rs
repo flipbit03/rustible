@@ -154,6 +154,13 @@ fn subcommands_that_read_no_inventory_refuse_the_flag() {
     for cmd in [
         vec!["playbook", "list"],
         vec!["playbook", "create", "playbooks/x.rs"],
+        vec![
+            "playbook",
+            "build",
+            "--all",
+            "--target",
+            "x86_64-unknown-linux-musl",
+        ],
         vec!["toolchain", "install"],
         vec!["fmt"],
     ] {

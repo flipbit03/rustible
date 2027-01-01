@@ -7,6 +7,7 @@ for testing against real systems, and this file is how to turn them on.
 make            # fmt, clippy, test, rustdoc, and the example workspace
 make integration    # the container tier, T2: needs docker
 make rust-analyzer  # template! as rust-analyzer shows it: needs rust-analyzer
+make cross-build    # every playbook for every target: fetches zig, takes minutes
 make vm-up          # a virtual machine
 make vm-test        # the machine tier, T3: needs vagrant
 ```

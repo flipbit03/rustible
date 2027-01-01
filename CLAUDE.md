@@ -92,8 +92,9 @@ The CLI links no TLS of its own, so `cargo install rustible-cli` needs no C
 compiler.
 
 The operator does not type `rustup target add` either — `Cargo::build`
-calls `toolchain::ensure_targets_installed` first, because Rustible has
-already probed the hosts and knows which triples the run needs.
+calls `toolchain::ensure_targets_installed` first, because Rustible already
+knows which triples the build needs: it has probed the hosts, or `playbook
+build --target` named them.
 
 This is what Ansible lost. Its modules need a Python interpreter on every
 target, and anything interesting needs more Python on top, so managing Docker
@@ -211,6 +212,7 @@ against:
 | `Test (T1): unit & fake (Linux, newest dependencies)` | a new workspace, which has no lockfile, builds, and T1 passes, with the newest version of every dependency. Red can be a dependency's release rather than the change: `[NEWEST-DEPS]` in `docs/plan/DECISIONS.md` says what to do |
 | `Build: MSRV 1.95` | the floor stays 1.95 |
 | `Build: example workspace` | `examples/workspace`, which the cargo workspace never compiles |
+| `Build: cross-compile (example workspace)` | `rustible playbook build`, and that playbooks build for every target from a Linux machine with only Rust installed, macOS included |
 | `Test (T1): rust-analyzer (example workspace)` | what rust-analyzer shows for `template!`, which it expands without naming the call's file: the errors the build reports, and no others |
 | `Test (T1): unit & fake (macOS)` | T1 on macOS: the `#[cfg(target_os = "macos")]` tests, and the launch scripts under bash 3.2 and the BSD tools |
 | `Test (T3): macOS runner (local connection)` | T3 on the runner itself, over a local connection: `hello` once (facts), `mac` twice (escalated), and `macbrew` installing twice and then removing twice (as the login user) |
@@ -245,6 +247,7 @@ Before pushing, run what CI runs:
 make                # fmt, clippy, test, rustdoc, example workspace
 make integration    # the container tier, T2; needs docker
 make rust-analyzer  # template! as rust-analyzer shows it; needs rust-analyzer
+make cross-build    # every playbook for every target; fetches zig, takes minutes
 ```
 
 which is these, in the order that fails soonest:
@@ -260,6 +263,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --lib --all-features
 cargo build --manifest-path examples/workspace/Cargo.toml
 RUSTIBLE_INTEGRATION=1 cargo test -p rustible-std --tests   # needs docker
 RUSTIBLE_RUST_ANALYZER=1 cargo test -p rustible-macros --test rust_analyzer   # needs rust-analyzer
+cargo run -p rustible-cli -- --workspace examples/workspace playbook build --all --target <TRIPLE>   # one --target per triple
 ```
 
 `make vm-test` is absent from that list only because it needs vagrant and a

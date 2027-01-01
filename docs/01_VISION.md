@@ -113,6 +113,11 @@ inventory's vars against it, probes the hosts, compiles per architecture,
 uploads, runs, and renders progress (section 5.2). `--check` is a dry run,
 `--var` sets a var for the run, and `-v` and `-vv` add detail (section 5.5).
 
+**`rustible playbook build`** compiles one playbook, or all of them, for the
+targets it is given, and stops there. It reaches no host and reads no
+inventory, so CI can check that playbooks still build for the machines they
+run on.
+
 **`rustible inventory show`**, given a host, prints its resolved parameters
 and vars with the source of each; **`rustible inventory check`** validates
 `hosts.kdl`, and the inventory's vars against every playbook.

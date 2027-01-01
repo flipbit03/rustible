@@ -1,0 +1,11 @@
+#!/bin/sh
+# A stand-in for rustc, for tests/playbook_build.rs: its version, which is all
+# that is asked of it there.
+echo "rustc $*" >> "$STUB_LOG"
+echo "rustc 1.95.0 (000000000 2026-01-01)"
+echo "binary: rustc"
+echo "commit-hash: 0000000000000000000000000000000000000000"
+echo "commit-date: 2026-01-01"
+echo "host: x86_64-unknown-linux-gnu"
+echo "release: 1.95.0"
+echo "LLVM version: 22.1.0"

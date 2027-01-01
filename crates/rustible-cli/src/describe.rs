@@ -189,10 +189,11 @@ impl Cargo {
     /// target Rustible ships to, so there is no compiler to choose, no
     /// header set to vendor and no SDK to obtain.
     pub async fn build(&self, selected: Option<&str>, triples: &[String]) -> Result<()> {
-        // Rustible probed the hosts, so it already knows which architectures
-        // this run needs. Making the operator work that out and run
-        // `rustup target add` themselves is busywork, and the error they get
-        // for not doing it is cargo's `can't find crate for \`core\``.
+        // The triples come from probing the hosts, or from `playbook build
+        // --target`, so Rustible already knows which ones this build needs.
+        // Making the operator run `rustup target add` for them is busywork,
+        // and the error they get for not doing it is cargo's `can't find
+        // crate for \`core\``.
         toolchain::ensure_targets_installed(triples)?;
 
         let mut b = cargo_zigbuild::Build::new(Some(self.manifest.clone()));
@@ -230,6 +231,10 @@ impl Cargo {
         {
             std_cmd.env("SDKROOT", dir);
         }
+        // cargo passes on what a proc macro prints while it compiles. stdout
+        // is for what the command answers: `playbook build`'s paths, the
+        // events of `playbook run --json`.
+        std_cmd.stdout(std::io::stderr());
         let mut cmd = tokio::process::Command::from(std_cmd);
         match selected {
             Some(name) => {
