@@ -164,6 +164,14 @@ pub fn master_argv(ctl: &Path, log: &Path, target: &SshTarget) -> Vec<String> {
     argv
 }
 
+/// What Rustible builds for: every triple [`triple_for`] can return.
+pub const TRIPLES: [&str; 4] = [
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+];
+
 /// `uname -sm` output to the triple the binary is built for.
 ///
 /// Linux hosts get musl, which is what makes the shipped binary need nothing
@@ -877,6 +885,19 @@ mod tests {
         assert_eq!(triple_for("Darwin arm64").unwrap(), "aarch64-apple-darwin");
         assert_eq!(triple_for("Darwin x86_64").unwrap(), "x86_64-apple-darwin");
         assert!(triple_for("FreeBSD amd64").is_err());
+    }
+
+    /// `playbook build --target` takes exactly what a probe can answer.
+    #[test]
+    fn triples_are_what_triple_for_returns() {
+        let probed = [
+            "Linux x86_64",
+            "Linux aarch64",
+            "Darwin arm64",
+            "Darwin x86_64",
+        ]
+        .map(|uname| triple_for(uname).unwrap());
+        assert_eq!(probed, TRIPLES);
     }
 
     #[test]

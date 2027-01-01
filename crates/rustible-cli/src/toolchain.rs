@@ -15,10 +15,11 @@ use anyhow::{Context, Result, bail};
 /// architecture the operator has never managed before builds instead of
 /// failing on `can't find crate for \`core\``.
 ///
-/// Rustible knows which triples a run needs — it probed the hosts — so asking
-/// the operator to work that out and type `rustup target add` themselves is
-/// busywork. This is additive and idempotent: an installed target is left
-/// alone, and the install is announced rather than done silently.
+/// Rustible knows which triples a build needs — it probed the hosts, or
+/// `playbook build --target` named them — so asking the operator to type
+/// `rustup target add` themselves is busywork. This is additive and
+/// idempotent: an installed target is left alone, and the install is announced
+/// rather than done silently.
 ///
 /// A machine whose Rust did not come from rustup (a distribution package, a
 /// container image) has no `rustup` on PATH. That is not an error here: it may
@@ -40,6 +41,7 @@ pub fn ensure_targets_installed(triples: &[String]) -> Result<Vec<String>> {
         eprintln!("  installing rust target {triple}");
         let status = Command::new("rustup")
             .args(["target", "add", triple])
+            .stdout(std::io::stderr())
             .status()
             .with_context(|| format!("running `rustup target add {triple}`"))?;
         if !status.success() {

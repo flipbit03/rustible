@@ -1,0 +1,12 @@
+#!/bin/sh
+# A stand-in for cargo, for tests/playbook_build.rs.
+echo "cargo $*${RUSTIBLE_PLAYBOOK+ RUSTIBLE_PLAYBOOK=$RUSTIBLE_PLAYBOOK}" >> "$STUB_LOG"
+case "$1" in
+metadata)
+    printf '{"packages": [{"targets": [{"name": "infra", "kind": ["bin"], "src_path": "%s/src/main.rs"}]}], "target_directory": "%s/target"}\n' "$STUB_WS" "$STUB_WS"
+    ;;
+build)
+    echo "noise from a proc macro"
+    exit "$STUB_CARGO_EXIT"
+    ;;
+esac

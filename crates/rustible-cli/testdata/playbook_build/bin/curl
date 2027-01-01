@@ -1,0 +1,5 @@
+#!/bin/sh
+# A stand-in for curl, for tests/playbook_build.rs: a zig fetched by mistake
+# is a failure there, not a download.
+echo "curl $*" >> "$STUB_LOG"
+exit 1
