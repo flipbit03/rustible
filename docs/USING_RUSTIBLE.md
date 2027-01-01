@@ -264,7 +264,7 @@ so the name form is safer from a script.
 
 ⚠️ Plain `cargo fmt` skips `playbooks/` without saying so. Use `rustible fmt`,
 and in CI `rustible fmt --check`, which changes nothing and exits 1 if a file is
-unformatted. Both need the `rustfmt` component and follow your `rustfmt.toml`.
+unformatted. Both follow your `rustfmt.toml`.
 
 Useful flags on `playbook run`:
 
