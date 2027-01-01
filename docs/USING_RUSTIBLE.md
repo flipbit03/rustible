@@ -157,6 +157,9 @@ Things worth knowing:
   `use infra::my_helper;`. It is *not* where a playbook's steps live by
   default — see "Where the code goes" in §7.
 - **It is a normal Cargo package.** `cargo add` a dependency, use any crate.
+  `cargo clippy` lints playbooks and their helper files too, but in them it does
+  not report an unused function, type, field or constant, a file loaded by two
+  `mod` lines, or a repeated `#[allow]`.
 
 ⚠️ `rustible init` refuses only if one of the files it *generates* is already
 there, so running it inside an existing git clone is fine. `README.md`,
@@ -248,6 +251,7 @@ rustible playbook run <PLAYBOOK>        # build, ship, run
 rustible inventory show <HOST>          # one host, fully resolved
 rustible inventory check                # the inventory, and every playbook's vars
 rustible toolchain install              # fetch zig now, not at the first run
+rustible fmt                            # format the workspace, playbooks included
 ```
 
 `<PLAYBOOK>` is either a path (`playbooks/site.rs`) or the name (`site`).
@@ -257,6 +261,10 @@ telling apart; if you name them the same, `rustible playbook run web` is still
 the playbook.
 ⚠️ A path is resolved against your **current directory**, not the workspace,
 so the name form is safer from a script.
+
+⚠️ Plain `cargo fmt` skips `playbooks/` without saying so. Use `rustible fmt`,
+and in CI `rustible fmt --check`, which changes nothing and exits 1 if a file is
+unformatted. Both need the `rustfmt` component and follow your `rustfmt.toml`.
 
 Useful flags on `playbook run`:
 
